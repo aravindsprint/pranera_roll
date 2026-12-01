@@ -160,15 +160,33 @@ export async function call(method, args = {}) {
     if (v === undefined || v === null) continue
     body.append(k, typeof v === 'object' ? JSON.stringify(v) : v)
   }
-  const res = await fetch(`/api/method/${method}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'X-Frappe-CSRF-Token': token
-    },
-    body: body.toString(),
-    credentials: 'include'
-  })
+  let res
+  try {
+    res = await fetch(`/api/method/${method}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Frappe-CSRF-Token': token
+      },
+      body: body.toString(),
+      credentials: 'include'
+    })
+  } catch (e) {
+    // The browser's bare "Failed to fetch" / "NetworkError…" / "Load failed":
+    // no response came back at all (network drop, or the server took too
+    // long and the connection was cut). The request may still have been
+    // processed, so say that instead of the raw browser text.
+    if (e instanceof TypeError) {
+      const err = new Error(
+        'No response from the server (the connection dropped or the request timed out). ' +
+        'It may still have been saved — reopen the Pick Order to check if it was saved before trying again.'
+      )
+      err.name = 'NoResponseError'
+      err.cause = e
+      throw err
+    }
+    throw e
+  }
   signalServerReachable(res)
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)

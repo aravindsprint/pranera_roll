@@ -263,12 +263,63 @@ def _base_article(item_code):
     return (item_code or "").split("/", 1)[0].strip()
 
 
+_REPACK_FAMILY_LIMIT = 200
+
+# A Repack consuming more source batches than this is a bulk / cutting-waste
+# repack (RP/26/07043 takes 936 batches into one SCRAP batch), not a
+# re-batching of particular rolls, so it never counts as batch lineage.
+_MAX_LINEAGE_SOURCE_BATCHES = 20
+
+
+def _repack_source_batch_count(se_name):
+    """Distinct source batches consumed by Repack `se_name`, from both
+    Stock Entry Detail.batch_no and v15 Serial and Batch Bundle entries.
+    Stops counting once past _MAX_LINEAGE_SOURCE_BATCHES. Cached per request."""
+    cache = getattr(frappe.local, "_repack_source_count_cache", None)
+    if cache is None:
+        cache = {}
+        frappe.local._repack_source_count_cache = cache
+    if se_name in cache:
+        return cache[se_name]
+
+    rows = frappe.db.sql(
+        """
+        SELECT d.batch_no, d.serial_and_batch_bundle
+        FROM `tabStock Entry Detail` d
+        WHERE d.parent = %(se)s AND IFNULL(d.s_warehouse, '') != ''
+        """,
+        {"se": se_name},
+    )
+    batches = {b for b, _sbb in rows if b}
+    bundles = tuple({sbb for b, sbb in rows if not b and sbb})
+    if len(batches) + len(bundles) <= _MAX_LINEAGE_SOURCE_BATCHES and bundles:
+        batches.update(
+            b for (b,) in frappe.db.sql(
+                "SELECT DISTINCT batch_no FROM `tabSerial and Batch Entry` WHERE parent IN %(p)s",
+                {"p": bundles},
+            ) if b
+        )
+    count = max(len(batches), len(rows))
+    cache[se_name] = count
+    return count
+
+
+def _is_bulk_repack(se_name):
+    return _repack_source_batch_count(se_name) > _MAX_LINEAGE_SOURCE_BATCHES
+
+
 def _repack_related_batches(batch, max_hops=6):
     """All batches linked to `batch` through submitted Repack Stock Entries
     of the same item or the same base article (colour change), in either
     direction (source <-> target), including
     `batch` itself. E.g. -WOC repacked to -WOC-1, part of which was repacked
     to -WOC-VL, gives {-WOC, -WOC-1, -WOC-VL} for any of the three.
+
+    Repacks that produce no output of the same base article, and bulk
+    repacks (more than _MAX_LINEAGE_SOURCE_BATCHES source batches, e.g. the
+    cutting-waste RP/26/07043), are not lineage and are skipped — following
+    them groups unrelated batches together and fans the walk out until the
+    request times out.
 
     Reads batch numbers from both Stock Entry Detail.batch_no and the v15
     Serial and Batch Bundle entries, since either may carry them. Cached
@@ -312,13 +363,30 @@ def _repack_related_batches(batch, max_hops=6):
             # repacked in the same entry (SKF11771 vs SKF11772) stay apart.
             base = _base_article(item_code)
             se_rows = frappe.db.sql(
-                "SELECT d.item_code, d.batch_no FROM `tabStock Entry Detail` d WHERE d.parent = %(se)s",
+                """SELECT d.item_code, d.batch_no, IFNULL(d.t_warehouse, '') != ''
+                   FROM `tabStock Entry Detail` d WHERE d.parent = %(se)s""",
                 {"se": se_name},
             )
-            items = tuple({i for i, _b in se_rows if i == item_code or _base_article(i) == base})
+            # When the repack has an output of exactly this item, follow only
+            # that item. Only a repack with no same-item output is a colour
+            # change, and only then link by base article. Otherwise a repack
+            # that re-batches several colours of one article at once
+            # (RP/26/06980: navy, white and yellow SKF11355) chains every
+            # colour together, and the family grows into thousands of
+            # unrelated batches and the request times out ("Failed to fetch").
+            if any(i == item_code and is_out for i, _b, is_out in se_rows):
+                items = (item_code,)
+            else:
+                items = tuple({i for i, _b, _o in se_rows if i == item_code or _base_article(i) == base})
             if not items:
                 continue
-            found.update(b for i, b in se_rows if b and i in items)
+            # No output of this article -> the batch was only consumed
+            # (waste/scrap), so nothing produced here is its lineage.
+            if not any(is_out and i in items for i, _b, is_out in se_rows):
+                continue
+            if _is_bulk_repack(se_name):
+                continue
+            found.update(b for i, b, _o in se_rows if b and i in items)
             # Filtering the bundle lookup by item keeps it on an index — by
             # voucher_no alone it takes several seconds per repack.
             found.update(
@@ -336,6 +404,11 @@ def _repack_related_batches(batch, max_hops=6):
         if not frontier:
             break
         family |= frontier
+        if len(family) > _REPACK_FAMILY_LIMIT:
+            # Safety valve: a real roll lineage is a handful of batches. A
+            # family this big means bulk repacks are being chained together;
+            # stop rather than let the request run until it times out.
+            break
 
     for b_ in family:
         cache[b_] = family
@@ -350,7 +423,9 @@ def _latest_repack(roll_no, batch, item_code, allowed_batches=None, max_hops=8, 
     count, e.g. SKF11772/WHITE -> SKF11772/CRICKET IVORY in RP/26/07070).
     Repacks with no such output are skipped: bulk cutting-waste repacks
     (RP/26/07041) consume a little of hundreds of batches without the roll
-    ever being in them. Repeat from that output until nothing later applies.
+    ever being in them. Bulk repacks (see _is_bulk_repack) are skipped even
+    when their output is the same base article. Repeat from that output
+    until nothing later applies.
 
     If the last repack has several same-article outputs, the one on the
     Pick Order wins; otherwise the worker's chosen_batch decides (one of the
@@ -379,6 +454,12 @@ def _latest_repack(roll_no, batch, item_code, allowed_batches=None, max_hops=8, 
         base = _base_article(item_code)
         nxt = None
         for se in repacks:
+            # Bulk/waste repacks (RP/26/07043: 936 batches -> one SCRAP
+            # batch) can produce the same base article — for plain SKF11355
+            # rolls the SCRAP output is SKF11355/... — but the roll never
+            # moved into that output, so it isn't the roll's next batch.
+            if _is_bulk_repack(se.name):
+                continue
             outs = set()
             for r in frappe.db.sql(
                 """
@@ -403,6 +484,12 @@ def _latest_repack(roll_no, batch, item_code, allowed_batches=None, max_hops=8, 
             outs = sorted(o for o in outs if o[0] not in seen)
             if not outs:
                 continue
+            # Same rule as _repack_related_batches: if the repack has outputs
+            # of exactly this item, the roll is in one of those. Other colours
+            # of the same article are only candidates for a colour change.
+            exact = [o for o in outs if o[1] == item_code]
+            if exact:
+                outs = exact
             if len(outs) > 1 and chosen_batch:
                 if chosen_batch == batch:
                     # Worker says the roll is still in the batch that was
@@ -1104,8 +1191,11 @@ def _record_scan(doc, roll_no, roll, source_warehouse):
     # item code sitting in the warehouse.
     if doc.batch_items:
         allowed_batches = {r.batch for r in doc.batch_items if r.batch}
+        # Check the cheap exact match first: the repack-family walk is only
+        # needed when the worker picked a batch that isn't on the Pick Order.
         chosen_repack_ok = (
             roll.get("batch_chosen") and roll.batch
+            and roll.batch not in allowed_batches
             and (_repack_related_batches(roll.batch) & allowed_batches)
         )
         if not chosen_repack_ok and (not roll.batch or roll.batch not in allowed_batches):
