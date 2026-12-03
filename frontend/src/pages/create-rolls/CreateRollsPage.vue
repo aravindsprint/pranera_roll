@@ -601,11 +601,14 @@ async function generatePrint() {
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Roll Sticker</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  html, body { width:100%; height:100%; }
-  body { font-family:Arial,sans-serif; display:flex; flex-direction:column;
-         align-items:center; justify-content:center; min-height:100vh; }
+  html, body { width:100%; }
+  /* Must match RollsPage.vue's stickerWindowHtml(). A full-viewport body
+     (height:100% / min-height:100vh) plus the sticker's 2mm top margin
+     overflows the 60x75mm label (or Letter page on mobile Chrome) by 2mm
+     and pushes a blank second page into the print. */
+  body { font-family:Arial,sans-serif; display:flex; flex-direction:column; align-items:center; }
   .sticker { width:50mm; min-height:65mm; border:1px solid #000; display:flex;
-             margin:2mm auto 0; flex-direction:column; flex-shrink:0; }
+             margin:2mm auto; flex-direction:column; flex-shrink:0; }
   .qr-cell { display:flex; align-items:center; justify-content:center; padding:2mm;
              border-bottom:1px solid #000; flex:0 0 auto; }
   table { width:calc(100% - 0.5cm); margin-left:0.5cm; border-collapse:collapse; flex:1; }
@@ -623,7 +626,6 @@ async function generatePrint() {
   .btn-c { background:#eee; color:#333; }
   @media print {
     .noprint { display:none; }
-    html, body { width:100%; height:75mm; max-height:75mm; margin:0; padding:0; overflow:hidden; }
     body { display:block; }
     .sticker { margin:2mm auto 0; max-height:73mm; overflow:hidden; }
     @page { size:60mm 75mm; margin:0; }
