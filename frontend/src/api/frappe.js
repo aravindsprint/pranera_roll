@@ -407,7 +407,7 @@ export const submitPickOrder = (pickOrder, postingDate, submitStockEntry = true)
 // '^[0-9]+$'), enforced server-side — nothing to duplicate here.
 
 export const getPOItems = (purchaseOrder) =>
-  call('knit_get_po_items', { purchase_order: purchaseOrder }).then(r => r.message || [])
+  call('pranera_roll.api.order_items.get_po_items', { purchase_order: purchaseOrder }).then(r => r.message || [])
 
 export const getSOItems = (subcontractingOrder) =>
   call('knit_get_so_items', { subcontracting_order: subcontractingOrder }).then(r => r.message || [])
