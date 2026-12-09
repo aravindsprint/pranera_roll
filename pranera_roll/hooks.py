@@ -33,6 +33,10 @@ website_route_rules = [
 # uninstalled, these take over with no config change.
 doc_events = {
     "Stock Entry": {
+        # ERPNext v15.128 clears work_order on plain Material Transfers in
+        # before_validate; this handler's import patches that back (see
+        # pranera_roll/stock_entry_work_order.py; same fix as pranera_knit).
+        "before_validate": "pranera_roll.stock_entry_work_order.before_validate",
         "on_submit": [
             "pranera_roll.roll_wise_pick_list_events.on_stock_entry_submit",
             "pranera_roll.outward_request_events.on_stock_entry_change",
