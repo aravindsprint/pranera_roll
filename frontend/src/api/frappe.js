@@ -503,6 +503,12 @@ export const createPickOrder = (payload) =>
 export const getWarehouseStock = (warehouse) =>
   call('pranera_roll.api.stock.get_warehouse_stock', { warehouse }).then(r => r.message)
 
+export const getBatchStock = (batch) =>
+  call('pranera_roll.api.stock.get_batch_stock', { batch }).then(r => r.message)
+
+export const searchBatches = (txt) =>
+  call('pranera_roll.api.stock.search_batches', { txt }).then(r => r.message || [])
+
 export const resolveStockScan = (value) =>
   call('pranera_roll.api.stock.resolve_scan', { value }).then(r => r.message)
 
