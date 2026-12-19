@@ -291,6 +291,7 @@ function stickerWindowHtml(divs) {
   .btn-c { background:#fff; color:#333; }
   @media print {
     @page { size:100mm 80mm; margin:0; }
+    html, body { height:auto !important; min-height:0 !important; } /* print-guard: never stretch the page past one label (see scripts/check-sticker-print.mjs) */
     body { background:#fff; }
     .noprint { display:none; }
     .sticker { margin:0; page-break-after:always; break-after:page; }
