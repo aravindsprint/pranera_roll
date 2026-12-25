@@ -568,7 +568,7 @@ def _get_qi_roll(roll_no, batch_from_qr, allowed_batches=None, chosen_batch=None
         """
         SELECT q.name AS qi_report, 'QI Report Details' AS qi_doctype,
                q.item_code, q.batch_no AS batch, q.creation,
-               d.roll_weight, NULL AS pcs_qty,
+               d.roll_weight, NULL AS pcs_qty, 0 AS all_rejected,
                IFNULL(NULLIF(d.stock_uom, ''), q.stock_uom) AS stock_uom
         FROM `tabRoll Details` d
         INNER JOIN `tabQI Report Details` q ON q.name = d.parent
@@ -580,6 +580,7 @@ def _get_qi_roll(roll_no, batch_from_qr, allowed_batches=None, chosen_batch=None
         SELECT q.name, 'QI CC Report Details',
                q.item_code, q.batch_no, q.creation,
                d.roll_weight, COALESCE(NULLIF(d.accepted_qty, 0), d.total_qty),
+               IFNULL(d.accepted_qty, 0) = 0 AND IFNULL(d.rejected_qty, 0) > 0,
                IFNULL(NULLIF(d.stock_uom, ''), q.stock_uom)
         FROM `tabCC Roll Details` d
         INNER JOIN `tabQI CC Report Details` q ON q.name = d.parent
@@ -656,7 +657,17 @@ def _get_qi_roll(roll_no, batch_from_qr, allowed_batches=None, chosen_batch=None
     # Fallback for older plans: the Pick Order names a batch from the same
     # repack family that isn't the latest one.
     elif allowed_batches and row.batch not in allowed_batches:
-        candidates = sorted(_repack_related_batches(row.batch) & set(allowed_batches))
+        family = _repack_related_batches(row.batch)
+        # A lot can be repacked in parts by separate entries: 26PTIN1689/PSS/
+        # 11501-C1-DR went into -C1-DR-1 (RP/26/06982) and, a day later, its
+        # 96 rejected pcs into -C1-DR-FM (RP/26/06994). _latest_repack only
+        # follows the last one, so every roll of the lot landed in -FM. Look
+        # through the QI batch's whole family for the planned batch as well.
+        # Not for a fully rejected roll (it may really be in -FM), nor when the
+        # sticker itself names a batch made after QI.
+        if not row.all_rejected and batch_from_qr in (None, "", qi_batch):
+            family = family | _repack_related_batches(qi_batch)
+        candidates = sorted(family & set(allowed_batches))
         if batch_from_qr in candidates:
             candidates = [batch_from_qr]
         if len(candidates) == 1:
