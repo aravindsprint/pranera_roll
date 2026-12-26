@@ -21,7 +21,8 @@ existed on production and were never fixture-exported).
 
 A supervisor sets a target weight (pick_qty) for a Work Order rather than
 pre-selecting exact rolls — the worker free-scans rolls until the
-cumulative picked weight falls within a +/-10% tolerance of that target.
+cumulative picked weight falls within the allowance around that
+target (fabric +/-30 Kgs, collar +/-150 Pcs, cuff +/-300 Pcs, or 10% if less).
 Roll weights vary in the real world, so hitting an exact target
 roll-by-roll isn't practical — a tolerance band is.
 
@@ -74,7 +75,7 @@ type — the per-batch Warehouse on the Assignment's Batch Items rows is
 only a planning hint and is not used (see get_batch_warehouse_overrides,
 in roll_pick.py).
 
-The +/-10% tolerance itself is enforced authoritatively server-side, in
+The tolerance itself is enforced authoritatively server-side, in
 knit.create_roll_picking_entry (not here) — that's the single point where
 an Assignment's fulfillment actually becomes a real Stock Entry, so
 that's where the final check has to live; a client-side-only check could
@@ -101,9 +102,9 @@ from frappe import _
 from frappe.utils import cint, flt, now_datetime
 
 from pranera_roll.api.roll_pick import (
-    create_roll_picking_entry, get_batch_warehouse_overrides, get_pick_qty_targets_by_uom,
+    create_roll_picking_entry, get_batch_warehouse_overrides, get_pick_qty_targets,
     _batch_qty_in_warehouse,
-    TOLERANCE_PCT,
+    pick_qty_by_group, row_kinds, tolerance_band,
 )
 
 
@@ -752,10 +753,9 @@ def get_my_pick_orders():
 
 @frappe.whitelist()
 def get_pick_order_detail(name):
-    """Full detail for one Assignment: the per-UOM target (see
-    get_pick_qty_targets_by_uom — a Kgs target and a Pcs target are
-    unrelated quantities and are each checked against their own ±10%
-    tolerance independently, not blended into one number), whatever's
+    """Full detail for one Assignment: the fabric / collar / cuff targets
+    (see get_pick_qty_targets — each checked against its own allowance, not
+    blended into one number), whatever's
     already been picked in prior submitted sessions, and whatever's
     currently scanned-but-not-yet-submitted (persisted, so a worker
     resuming mid-way sees exactly where they left off)."""
@@ -765,22 +765,19 @@ def get_pick_order_detail(name):
     pick_qty = float(doc.pick_qty or 0)
     already_qty, already_rolls = _already_picked_qty(name)
 
-    already_by_uom = {}
-    for r in already_rolls:
-        u = r.uom or "Kgs"
-        already_by_uom[u] = already_by_uom.get(u, 0.0) + flt(r.qty)
-
-    targets_by_uom = get_pick_qty_targets_by_uom(doc)
-    pick_qty_summary = [
-        {
+    # The app adds this session's rolls to each target by their kind + UOM.
+    already = pick_qty_by_group(already_rolls)
+    pick_qty_summary = []
+    for (kind, uom), target in get_pick_qty_targets(doc).items():
+        low, high = tolerance_band(kind, uom, target)
+        pick_qty_summary.append({
+            "kind": kind,
             "uom": uom,
             "total_qty": round(target, 3),
-            "already_picked_qty": round(already_by_uom.get(uom, 0.0), 3),
-            "tolerance_min": round(target * (1 - TOLERANCE_PCT), 3),
-            "tolerance_max": round(target * (1 + TOLERANCE_PCT), 3),
-        }
-        for uom, target in targets_by_uom.items()
-    ]
+            "already_picked_qty": round(already.get((kind, uom), 0.0), 3),
+            "tolerance_min": low,
+            "tolerance_max": high,
+        })
 
     planned_map = _planned_batch_map(
         doc,
@@ -803,6 +800,8 @@ def get_pick_order_detail(name):
         }
         for r in (doc.scanned_rolls or [])
     ]
+    for r, kind in zip(scanned_rolls, row_kinds(scanned_rolls)):
+        r["kind"] = kind
 
     return {
         "name": doc.name,
@@ -824,13 +823,11 @@ def get_pick_order_detail(name):
         # pick_qty and the tolerance_min/max below it are the OLD blended
         # grand-total-across-all-UOMs numbers — kept for display/backward
         # compat only. They are NOT what gates submission any more; that's
-        # pick_qty_summary now (each UOM checked independently). See
-        # get_pick_qty_targets_by_uom's docstring for why blending Kgs and
-        # Pcs into one "target" was wrong in the first place.
+        # pick_qty_summary now (fabric, collar and cuff checked independently).
         "pick_qty": pick_qty,
         "pick_qty_summary": pick_qty_summary,
-        "tolerance_min": round(pick_qty * (1 - TOLERANCE_PCT), 3),
-        "tolerance_max": round(pick_qty * (1 + TOLERANCE_PCT), 3),
+        "tolerance_min": tolerance_band("", "Kgs", pick_qty)[0],
+        "tolerance_max": tolerance_band("", "Kgs", pick_qty)[1],
         "already_picked_qty": round(already_qty, 3),
         "already_picked_rolls": already_rolls,
         "scanned_rolls": scanned_rolls,
@@ -1281,6 +1278,7 @@ def _record_scan(doc, roll_no, roll, source_warehouse):
         "qi_report": qi_report,
         "planned_batch": _planned_batch_map(doc, [roll.batch]).get(roll.batch),
     }
+    result["kind"] = row_kinds([result])[0]
 
     doc.append("scanned_rolls", {
         "roll_no": result["roll_no"],
@@ -1335,7 +1333,7 @@ def update_scanned_roll_qty(pick_order, roll_no, qty, qi_report=None):
     Only scanned_rolls.qty changes. roll_weight is left as the original QI
     weight (kept for reference / audit), and submit_pick_order builds the
     Roll Wise Pick List and Stock Entry from qty, so the edited figure is
-    what actually moves. The +/-10% tolerance is still enforced on submit
+    what actually moves. The tolerance is still enforced on submit
     against the edited totals."""
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
@@ -1380,7 +1378,7 @@ def submit_pick_order(pick_order, posting_date, submit_stock_entry=1):
     NOT from anything the client passes in — so the source of truth for
     what actually gets moved is always the Assignment's own saved scan
     history, not a client-supplied payload. Delegates the actual Roll
-    Wise Pick List + Stock Entry creation (and the authoritative +/-10%
+    Wise Pick List + Stock Entry creation (and the authoritative
     tolerance check) to knit.create_roll_picking_entry, then clears
     scanned_rolls now that they've become a real, submitted pick list —
     this is the one and only pick entry this Assignment will ever

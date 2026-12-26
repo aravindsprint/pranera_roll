@@ -380,7 +380,7 @@
             </div>
             <div class="hint-text">
               <i class="pi pi-info-circle"></i>
-              <span>Workers can only scan these batches. Each UOM must land within ±3% of its total.</span>
+              <span>Workers can only scan these batches. Allowance on each total: {{ TOLERANCE_TEXT }}.</span>
             </div>
             <div v-if="store.pickPlan.excluded.length" class="hint-text hint-text--warn">
               <i class="pi pi-exclamation-circle"></i>
@@ -396,7 +396,7 @@
             <input v-model.number="store.pickForm.pickQty" type="number" min="0" step="0.01" class="form-input" />
             <div class="hint-text">
               <i class="pi pi-info-circle"></i>
-              <span>Free scan: any roll of this request's items, until the total is within ±3% ({{ tolRange }}).</span>
+              <span>Free scan: any roll of this request's items, until the total is within ±30 Kgs, or 10% if less ({{ tolRange }}).</span>
             </div>
             <div v-if="Object.keys(store.pickPlan.non_kgs).length" class="hint-text hint-text--warn">
               <i class="pi pi-exclamation-circle"></i>
@@ -465,6 +465,7 @@ import { useOutwardRequestStore } from '@/stores/outwardRequest'
 import AppHeader from '@/components/AppHeader.vue'
 import AutoComplete from '@/components/AutoComplete.vue'
 import BatchStockSelect from '@/components/BatchStockSelect.vue'
+import { TOLERANCE_TEXT, kgsRange } from '@/utils/pickTolerance'
 
 const FILTERS = [
   { label: 'All', value: '' },
@@ -489,10 +490,7 @@ const assignedToLabel = ref('')
 const warehouseOptions = computed(() =>
   store.warehouses.map(w => ({ value: w.name, label: w.warehouse_name || w.name }))
 )
-const tolRange = computed(() => {
-  const q = Number(store.pickForm.pickQty) || 0
-  return q ? `${fmtQty(q * 0.97)} – ${fmtQty(q * 1.03)} kg` : '—'
-})
+const tolRange = computed(() => kgsRange(store.pickForm.pickQty))
 
 let userTimer = null
 function onUserInput() {

@@ -7,8 +7,8 @@ pick-order execution flow depends on:
 
   * _get_warehouse_address
   * get_batch_warehouse_overrides
-  * get_pick_qty_targets_by_uom
-  * create_roll_picking_entry   (incl. the authoritative +/-10% tolerance check)
+  * get_pick_qty_targets
+  * create_roll_picking_entry   (incl. the authoritative tolerance check)
 
 Everything else in knit.py (Job Card / roll packing / reconciliation / QI /
 yarn consumption) is out of scope for the Roll app and deliberately not
@@ -22,9 +22,16 @@ import json
 from frappe import _
 from frappe.utils import now_datetime, today, get_datetime, nowtime, cint, flt
 
-# Allowed +/- band around a Pick Order's per-UOM target qty. Single source
-# of truth — pick_order.py imports this for the execution page's band.
-TOLERANCE_PCT = 0.10
+# Allowed +/- quantity around a Pick Order's targets. Single source of truth —
+# pick_order.py sends these to the app. Fabric (all Kgs together), collar and
+# cuff are each checked on their own. Small targets get SMALL_TARGET_PCT of the
+# target instead, when that is less.
+COLLAR, CUFF = "Collar", "Cuff"
+KGS_TOLERANCE = 30.0
+PCS_TOLERANCE = {COLLAR: 150.0, CUFF: 300.0}
+# Also the whole allowance for anything else (e.g. Pcs that are neither collar
+# nor cuff).
+SMALL_TARGET_PCT = 0.10
 
 
 def _get_warehouse_address(warehouse):
@@ -61,33 +68,88 @@ def get_batch_warehouse_overrides(roll_pick_assignment):
     return {}
 
 
-def get_pick_qty_targets_by_uom(assignment_doc):
-    """Per-UOM breakdown of a Roll Pick Assignment's pick target — {uom:
-    target_qty} — derived directly from the Assignment's own Batch Items
-    (grouped by stock_uom), NOT from the doctype's own "Pick Qty (by UOM)"
-    field. That field's computation logic isn't in any file this app
-    ships — it's populated by something outside this codebase, almost
-    certainly a Server Script that exists only on production, the exact
-    known-risky pattern this app has hit before (see the module docstring
-    on why Server Scripts are avoided here). Computing it fresh here also
-    fixes the actual bug that prompted this: pick_qty itself is a single
-    blended number that naively sums qty across every batch_items row
-    regardless of stock_uom — for a mixed Kgs+Pcs Assignment that means
-    adding a piece count directly to a weight and calling the sum "kg",
-    which is meaningless. Each UOM's target must be checked against its
-    own scanned total independently instead.
+def _uom_label(uom):
+    return uom or "Kgs"
 
-    Falls back to a single "Kgs" bucket built from pick_qty when there are
-    no Batch Items at all (e.g. "From Work Order" / "Manual Roll Pick"
-    flows, which are always plain single-UOM weight picks with no batch
-    breakdown to derive from)."""
-    targets = {}
-    for row in (assignment_doc.batch_items or []):
-        uom = row.stock_uom or "Kgs"
-        targets[uom] = targets.get(uom, 0.0) + flt(row.qty)
-    if not targets and assignment_doc.pick_qty:
-        targets["Kgs"] = flt(assignment_doc.pick_qty)
-    return targets
+
+def _collar_cuff_kinds(item_codes):
+    """{item_code: "Collar" | "Cuff"} from the Item Group name (e.g.
+    FABRIC/KNITS/POLY/MARS CUFF Y). Other items are left out."""
+    codes = sorted({c for c in item_codes if c})
+    if not codes:
+        return {}
+    out = {}
+    for r in frappe.get_all("Item", filters={"name": ["in", codes]}, fields=["name", "item_group"]):
+        group = (r.item_group or "").upper()
+        if "COLLAR" in group:
+            out[r.name] = COLLAR
+        elif "CUFF" in group:
+            out[r.name] = CUFF
+    return out
+
+
+def row_kinds(rows):
+    """Kind of each row of {item_code, uom}, in order: Collar or Cuff for
+    those items in Pcs, else "" — so all Kgs stay one total."""
+    is_pcs = [_uom_label(r.get("uom")).lower() == "pcs" for r in rows]
+    kinds = _collar_cuff_kinds(r.get("item_code") for r, pcs in zip(rows, is_pcs) if pcs)
+    return [kinds.get(r.get("item_code"), "") if pcs else "" for r, pcs in zip(rows, is_pcs)]
+
+
+def pick_qty_by_group(rows):
+    """{(kind, uom): qty} for rows of {item_code, uom, qty}."""
+    out = {}
+    for r, kind in zip(rows, row_kinds(rows)):
+        key = (kind, _uom_label(r.get("uom")))
+        out[key] = out.get(key, 0.0) + flt(r.get("qty"))
+    return out
+
+
+def tolerance_for(kind, uom, target):
+    """Allowed +/- quantity around a target, in the target's own UOM."""
+    pct = flt(target) * SMALL_TARGET_PCT
+    if kind in PCS_TOLERANCE:
+        return min(PCS_TOLERANCE[kind], pct)
+    if _uom_label(uom).lower() == "kgs":
+        return min(KGS_TOLERANCE, pct)
+    return pct
+
+
+def tolerance_band(kind, uom, target):
+    """(min, max) for a target."""
+    tolerance = tolerance_for(kind, uom, target)
+    return round(target - tolerance, 3), round(target + tolerance, 3)
+
+
+def within_tolerance(kind, uom, target, picked):
+    low, high = tolerance_band(kind, uom, target)
+    return low <= round(flt(picked), 3) <= high
+
+
+def get_pick_qty_targets(assignment_doc):
+    """A Roll Pick Assignment's pick targets — {(kind, uom): qty}, see
+    pick_qty_by_group — derived from its own Batch Items, NOT from the
+    doctype's "Pick Qty (by UOM)" field or pick_qty: pick_qty adds Kgs and
+    Pcs into one meaningless number. Fabric (Kgs), collar (Pcs) and cuff
+    (Pcs) are each checked against their own scanned total.
+
+    The Batch Item row may not carry an item_code, so it falls back to the
+    Batch master's item.
+
+    Falls back to a single Kgs target from pick_qty when there are no Batch
+    Items at all (e.g. "From Work Order" / "Manual Roll Pick" flows, which
+    are always plain weight picks)."""
+    rows = assignment_doc.batch_items or []
+    if not rows:
+        return {("", "Kgs"): flt(assignment_doc.pick_qty)} if assignment_doc.pick_qty else {}
+    batches = sorted({r.batch for r in rows if r.batch})
+    batch_item = {b.name: b.item for b in frappe.get_all(
+        "Batch", filters={"name": ["in", batches]}, fields=["name", "item"])} if batches else {}
+    return pick_qty_by_group([
+        {"item_code": r.get("item_code") or r.get("item") or batch_item.get(r.batch),
+         "uom": r.stock_uom, "qty": r.qty}
+        for r in rows
+    ])
 
 
 def _stamp_sales_order_on_items(se, sales_order):
@@ -270,53 +332,48 @@ def create_roll_picking_entry(pick_type=None, document_name=None, document=None,
     if not rolls:
         frappe.throw(_("At least one roll is required"))
 
-    # When fulfilling a Pick Order, the per-UOM target (from Batch Items,
-    # see get_pick_qty_targets_by_uom) is the authoritative check —
+    # When fulfilling a Pick Order, the fabric / collar / cuff targets (from
+    # Batch Items, see get_pick_qty_targets) are the authoritative check —
     # validated here rather than only client-side, since this is the one
     # place a Pick Order's fulfillment actually becomes a real Stock
-    # Entry. Each UOM is checked independently (a Kgs target and a Pcs
-    # target are unrelated quantities — see get_pick_qty_targets_by_uom's
-    # docstring for why they can't be blended into one number). Accounts
+    # Entry. Each target is checked independently. Accounts
     # for whatever was already submitted against this Order in a prior
     # session too, so partial-then-resume fulfillment is checked against
-    # the true cumulative total per UOM, not just this call's rolls.
+    # the true cumulative total, not just this call's rolls.
     if roll_pick_assignment:
         assignment_doc = frappe.get_doc("Roll Pick Assignment", roll_pick_assignment)
-        targets_by_uom = get_pick_qty_targets_by_uom(assignment_doc)
+        targets = get_pick_qty_targets(assignment_doc)
 
-        if targets_by_uom:
+        if targets:
             prior_lists = frappe.get_all(
                 "Roll Wise Pick List",
                 filters={"roll_pick_assignment": roll_pick_assignment, "docstatus": 1},
                 pluck="name",
             )
-            prior_by_uom = {}
-            if prior_lists:
-                prior_rows = frappe.get_all(
-                    "Roll Wise Pick Item",
-                    filters={"parenttype": "Roll Wise Pick List", "parent": ["in", prior_lists]},
-                    fields=["qty", "uom"],
-                )
-                for r in prior_rows:
-                    u = r.uom or "Kgs"
-                    prior_by_uom[u] = prior_by_uom.get(u, 0.0) + flt(r.qty)
+            prior_rows = frappe.get_all(
+                "Roll Wise Pick Item",
+                filters={"parenttype": "Roll Wise Pick List", "parent": ["in", prior_lists]},
+                fields=["item_code", "qty", "uom"],
+            ) if prior_lists else []
 
-            this_by_uom = {}
-            for r in rolls:
-                u = r.get("uom") or "Kgs"
-                this_by_uom[u] = this_by_uom.get(u, 0.0) + flt(r.get("qty"))
+            picked = pick_qty_by_group(
+                list(prior_rows)
+                + [{"item_code": r.get("item_code"), "uom": r.get("uom"), "qty": r.get("qty")}
+                   for r in rolls]
+            )
 
-            for uom, target in targets_by_uom.items():
+            for (kind, uom), target in targets.items():
                 if not target:
                     continue
-                total_picked = prior_by_uom.get(uom, 0.0) + this_by_uom.get(uom, 0.0)
-                tolerance = target * TOLERANCE_PCT
-                if not (target - tolerance <= total_picked <= target + tolerance):
+                total_picked = picked.get((kind, uom), 0.0)
+                if not within_tolerance(kind, uom, target, total_picked):
+                    low, high = tolerance_band(kind, uom, target)
                     frappe.throw(_(
-                        "Picked quantity {0} {1} is outside the allowed \u00b1{4}% tolerance for "
-                        "the {1} target {2} (Pick Order {3})"
-                    ).format(round(total_picked, 3), uom, target, roll_pick_assignment,
-                             round(TOLERANCE_PCT * 100)))
+                        "Picked quantity {0} {1} is outside the allowed range {2} to {3} {1} "
+                        "(target {4} \u00b1{5}) for Pick Order {6}"
+                    ).format(round(total_picked, 3), f"{uom} {kind}".strip(), low, high,
+                             round(target, 3), round(tolerance_for(kind, uom, target), 3),
+                             roll_pick_assignment))
 
     try:
         # Stock Entry rows use the Source Warehouse selected on the execution
