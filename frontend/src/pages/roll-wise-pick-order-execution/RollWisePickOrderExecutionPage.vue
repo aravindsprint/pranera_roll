@@ -37,13 +37,11 @@
           </div>
         </div>
 
-        <!-- Target / progress — one block per UOM (Kgs, Pcs, ...), each
-             tracked and tolerance-checked independently. A Kgs target and
-             a Pcs target are unrelated quantities, so there's no single
-             blended "Target Pick Qty" number any more — see
-             get_pick_qty_targets_by_uom in api/roll_pick.py. -->
-        <div class="card" v-for="u in store.uomProgress" :key="u.uom">
-          <label class="form-label">Target Pick Qty — {{ u.uom }}</label>
+        <!-- Target / progress — one block each for fabric (Kgs), collar and
+             cuff (Pcs), each with its own allowance. See
+             get_pick_qty_targets in api/roll_pick.py. -->
+        <div class="card" v-for="u in store.uomProgress" :key="u.key">
+          <label class="form-label">Target Pick Qty — {{ u.label }}</label>
           <div class="progress-row">
             <span class="progress-qty" :class="{ over: u.overTolerance, ok: u.withinTolerance }">
               {{ fmt(u.totalPicked) }}
@@ -52,14 +50,14 @@
           </div>
           <div class="hint-text">
             <i class="pi pi-info-circle"></i>
-            <span>Tolerance band: {{ fmt(u.toleranceMin) }} – {{ fmt(u.toleranceMax) }} {{ u.uom }}</span>
+            <span>Allowed: {{ fmt(u.toleranceMin) }} – {{ fmt(u.toleranceMax) }} {{ u.uom }}</span>
           </div>
           <div v-if="u.alreadyPickedQty" class="hint-text">
             <i class="pi pi-history"></i>
             <span>{{ fmt(u.alreadyPickedQty) }} {{ u.uom }} already picked in prior sessions</span>
           </div>
           <div v-if="u.overTolerance" class="error-banner" style="margin-top:8px">
-            <i class="pi pi-exclamation-triangle"></i> Over tolerance for {{ u.uom }} — remove a roll before submitting
+            <i class="pi pi-exclamation-triangle"></i> Over the allowed quantity for {{ u.label }} — remove a roll before submitting
           </div>
         </div>
 
@@ -175,7 +173,7 @@
           </div>
           <div class="hint-text">
             <i class="pi pi-info-circle"></i>
-            <span>Scan freely until the total lands within the tolerance band above — each roll is validated as you scan it.</span>
+            <span>Scan freely until each total lands within its allowed range above — each roll is validated as you scan it.</span>
           </div>
           <div v-if="scanError" class="error-banner" style="margin-top:10px">
             <i class="pi pi-exclamation-triangle"></i> {{ scanError }}

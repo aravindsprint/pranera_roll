@@ -70,32 +70,34 @@ export const usePickOrderStore = defineStore('pickOrder', () => {
   // this browser tab, so closing the app mid-session loses nothing.
   const scannedRolls = ref([])
 
-  // Per-UOM progress — pairs each target from order.pick_qty_summary
-  // (Kgs, Pcs, whatever UOMs the batch items carry) with this session's
-  // scanned rolls of that same UOM plus whatever was already picked in a
-  // prior session. A Kgs target and a Pcs target are unrelated
-  // quantities — see get_pick_qty_targets_by_uom in api/roll_pick.py — so each is
-  // tracked and tolerance-checked independently rather than blended into
-  // one combined number.
+  // Progress per target — pairs each target from order.pick_qty_summary
+  // (fabric Kgs, collar Pcs, cuff Pcs) with this session's scanned rolls of
+  // the same kind + UOM plus whatever was already picked in a prior session.
+  // Each has its own allowance, set in api/roll_pick.py (tolerance_band).
   const uomProgress = computed(() => {
     if (!order.value) return []
-    const sessionByUom = {}
+    const key = (kind, uom) => `${kind || ''}||${uom || 'Kgs'}`
+    const session = {}
     for (const r of scannedRolls.value) {
-      const uom = r.uom || 'Kgs'
-      sessionByUom[uom] = (sessionByUom[uom] || 0) + (Number(r.qty) || 0)
+      const k = key(r.kind, r.uom)
+      session[k] = (session[k] || 0) + (Number(r.qty) || 0)
     }
     return (order.value.pick_qty_summary || []).map(target => {
-      const sessionQtyForUom = sessionByUom[target.uom] || 0
-      const totalPicked = (target.already_picked_qty || 0) + sessionQtyForUom
+      const sessionQty = session[key(target.kind, target.uom)] || 0
+      // Rounded like the server's check, so summing rolls can't miss by 1e-13.
+      const totalPicked = Math.round(((target.already_picked_qty || 0) + sessionQty) * 1000) / 1000
       return {
+        key: key(target.kind, target.uom),
+        label: target.kind ? `${target.kind} (${target.uom})` : target.uom,
         uom: target.uom,
         targetQty: target.total_qty,
         toleranceMin: target.tolerance_min,
         toleranceMax: target.tolerance_max,
         alreadyPickedQty: target.already_picked_qty || 0,
-        sessionQty: sessionQtyForUom,
+        sessionQty,
         totalPicked,
-        withinTolerance: totalPicked >= target.tolerance_min && totalPicked <= target.tolerance_max,
+        // A small target can have a minimum of 0, but it can't be skipped.
+        withinTolerance: totalPicked > 0 && totalPicked >= target.tolerance_min && totalPicked <= target.tolerance_max,
         overTolerance: totalPicked > target.tolerance_max,
       }
     })
@@ -177,9 +179,9 @@ export const usePickOrderStore = defineStore('pickOrder', () => {
     })
   })
 
-  // Submission requires every UOM group to independently land within
-  // tolerance — a Kgs group sitting fine while Pcs is still short (or
-  // over) means the pick isn't actually done yet.
+  // Submission requires every target to land within its own tolerance —
+  // fabric sitting fine while collar is still short (or over) means the
+  // pick isn't actually done yet.
   const withinTolerance = computed(() =>
     uomProgress.value.length > 0 && uomProgress.value.every(u => u.withinTolerance)
   )
@@ -279,11 +281,9 @@ export const usePickOrderStore = defineStore('pickOrder', () => {
     if (!withinTolerance.value) {
       const offenders = uomProgress.value.filter(u => !u.withinTolerance)
       const detail = offenders
-        .map(u => `${u.uom}: picked ${u.totalPicked.toFixed(2)}, target ${u.targetQty.toFixed(2)}`)
+        .map(u => `${u.label}: picked ${u.totalPicked.toFixed(2)}, allowed ${u.toleranceMin.toFixed(2)} – ${u.toleranceMax.toFixed(2)}`)
         .join('; ')
-      throw new Error(
-        `Outside the \u00b110% tolerance for ${offenders.length > 1 ? 'these UOMs' : 'this UOM'} — ${detail}`
-      )
+      throw new Error(`Outside the allowed quantity — ${detail}`)
     }
 
     submitting.value = true

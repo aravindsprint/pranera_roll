@@ -115,7 +115,7 @@
         </button>
         <div class="hint-text" style="margin-top:10px">
           <i class="pi pi-info-circle"></i>
-          <span>Item and UOM come from the batch. Warehouse lists your building's warehouses, ones holding the batch first — add another row for the same batch to split it across warehouses. Pick Qty is set automatically from the total below: <strong>{{ fmt(store.batchItemsTotal) }} kg</strong> (±3% tolerance: {{ toleranceRange }}).</span>
+          <span>Item and UOM come from the batch. Warehouse lists your building's warehouses, ones holding the batch first — add another row for the same batch to split it across warehouses. Pick Qty is set automatically from the total below: <strong>{{ fmt(store.batchItemsTotal) }} kg</strong>. Allowance when picking: {{ TOLERANCE_TEXT }}.</span>
         </div>
       </div>
 
@@ -124,7 +124,7 @@
         <input v-model.number="store.pickQty" type="number" min="0" step="0.01" class="form-input" placeholder="e.g. 100" />
         <div class="hint-text">
           <i class="pi pi-info-circle"></i>
-          <span>The worker will scan rolls until the total falls within ±3% of this target ({{ toleranceRange }}).</span>
+          <span>The worker will scan rolls until the total falls within ±30 Kgs of this target ({{ toleranceRange }}).</span>
         </div>
       </div>
 
@@ -175,6 +175,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useCreatePickOrderStore } from '@/stores/createPickOrder'
 import AppHeader from '@/components/AppHeader.vue'
 import AutoComplete from '@/components/AutoComplete.vue'
+import { TOLERANCE_TEXT, kgsRange } from '@/utils/pickTolerance'
 
 const auth = useAuthStore()
 const store = useCreatePickOrderStore()
@@ -210,11 +211,7 @@ function onBatchSearch(row, e) {
   store.searchBatches(v)
 }
 
-const toleranceRange = computed(() => {
-  const qty = Number(store.pickQty) || 0
-  if (!qty) return '—'
-  return `${(qty * 0.97).toFixed(2)} – ${(qty * 1.03).toFixed(2)} kg`
-})
+const toleranceRange = computed(() => kgsRange(store.pickQty))
 
 function fmt(n) {
   return (Number(n) || 0).toFixed(2)
