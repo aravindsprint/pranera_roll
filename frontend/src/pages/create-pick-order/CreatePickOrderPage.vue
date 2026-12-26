@@ -124,7 +124,7 @@
         <input v-model.number="store.pickQty" type="number" min="0" step="0.01" class="form-input" placeholder="e.g. 100" />
         <div class="hint-text">
           <i class="pi pi-info-circle"></i>
-          <span>The worker will scan rolls until the total falls within ±30 Kgs of this target ({{ toleranceRange }}).</span>
+          <span>The worker will scan rolls until the total falls within ±30 Kgs (or 10% if less) of this target ({{ toleranceRange }}).</span>
         </div>
       </div>
 

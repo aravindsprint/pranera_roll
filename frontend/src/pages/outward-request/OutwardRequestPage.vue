@@ -396,7 +396,7 @@
             <input v-model.number="store.pickForm.pickQty" type="number" min="0" step="0.01" class="form-input" />
             <div class="hint-text">
               <i class="pi pi-info-circle"></i>
-              <span>Free scan: any roll of this request's items, until the total is within ±30 Kgs ({{ tolRange }}).</span>
+              <span>Free scan: any roll of this request's items, until the total is within ±30 Kgs, or 10% if less ({{ tolRange }}).</span>
             </div>
             <div v-if="Object.keys(store.pickPlan.non_kgs).length" class="hint-text hint-text--warn">
               <i class="pi pi-exclamation-circle"></i>

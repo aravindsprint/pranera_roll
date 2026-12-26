@@ -24,12 +24,14 @@ from frappe.utils import now_datetime, today, get_datetime, nowtime, cint, flt
 
 # Allowed +/- quantity around a Pick Order's targets. Single source of truth —
 # pick_order.py sends these to the app. Fabric (all Kgs together), collar and
-# cuff are each checked on their own.
+# cuff are each checked on their own. Small targets get SMALL_TARGET_PCT of the
+# target instead, when that is less.
 COLLAR, CUFF = "Collar", "Cuff"
 KGS_TOLERANCE = 30.0
 PCS_TOLERANCE = {COLLAR: 150.0, CUFF: 300.0}
-# Anything else (e.g. Pcs that are neither collar nor cuff).
-OTHER_TOLERANCE_PCT = 0.10
+# Also the whole allowance for anything else (e.g. Pcs that are neither collar
+# nor cuff).
+SMALL_TARGET_PCT = 0.10
 
 
 def _get_warehouse_address(warehouse):
@@ -105,26 +107,23 @@ def pick_qty_by_group(rows):
 
 def tolerance_for(kind, uom, target):
     """Allowed +/- quantity around a target, in the target's own UOM."""
+    pct = flt(target) * SMALL_TARGET_PCT
     if kind in PCS_TOLERANCE:
-        return PCS_TOLERANCE[kind]
+        return min(PCS_TOLERANCE[kind], pct)
     if _uom_label(uom).lower() == "kgs":
-        return KGS_TOLERANCE
-    return flt(target) * OTHER_TOLERANCE_PCT
+        return min(KGS_TOLERANCE, pct)
+    return pct
 
 
 def tolerance_band(kind, uom, target):
-    """(min, max) for a target. min never goes below 0; within_tolerance
-    also needs something to be picked."""
+    """(min, max) for a target."""
     tolerance = tolerance_for(kind, uom, target)
-    return round(max(target - tolerance, 0.0), 3), round(target + tolerance, 3)
+    return round(target - tolerance, 3), round(target + tolerance, 3)
 
 
 def within_tolerance(kind, uom, target, picked):
-    """A target smaller than its allowance has a minimum of 0, but it still
-    can't be skipped: picked must be above 0."""
     low, high = tolerance_band(kind, uom, target)
-    picked = round(flt(picked), 3)
-    return picked > 0 and low <= picked <= high
+    return low <= round(flt(picked), 3) <= high
 
 
 def get_pick_qty_targets(assignment_doc):

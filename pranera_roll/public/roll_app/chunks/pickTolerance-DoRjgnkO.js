@@ -1,0 +1,1 @@
+const c="fabric ±30 Kgs, collar ±150 Pcs, cuff ±300 Pcs, or 10% if that is less";function o(T){const s=Number(T)||0,t=Math.min(30,s*.1);return s?`${(s-t).toFixed(2)} – ${(s+t).toFixed(2)} kg`:"—"}export{c as T,o as k};

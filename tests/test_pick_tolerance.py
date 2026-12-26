@@ -1,5 +1,6 @@
 """
-Roll Pick Assignment allowance: fabric ±30 Kgs, collar ±150 Pcs, cuff ±300 Pcs.
+Roll Pick Assignment allowance: fabric ±30 Kgs, collar ±150 Pcs, cuff ±300 Pcs,
+or 10% of the target when that is less.
 Run without a site:  python -m pytest tests/test_pick_tolerance.py
 """
 import importlib
@@ -96,7 +97,7 @@ def test_limits(rp, item, uom, target, tol):
 
 def test_collar_and_cuff_do_not_offset_each_other(rp):
     t = [("COL", 1000, P), ("CUF", 2000, P)]
-    assert rp.submit(t, [("COL", 1100, P), ("CUF", 1800, P)])
+    assert rp.submit(t, [("COL", 1090, P), ("CUF", 1850, P)])
     # Same Pcs total as the target, but collar is 200 over.
     assert not rp.submit(t, [("COL", 1200, P), ("CUF", 1800, P)])
 
@@ -107,10 +108,11 @@ def test_all_fabric_is_one_total(rp):
     assert not rp.submit(t, [("FAB", 520, K), ("FAB2", 511, K)])
 
 
-def test_small_target_cannot_be_skipped(rp):
-    t = [("FAB", 19.8, K), ("COL", 80, P)]
-    assert not rp.submit(t, [("COL", 80, P)])
-    assert rp.submit(t, [("FAB", 20, K), ("COL", 80, P)])
+def test_small_targets_use_ten_percent(rp):
+    t = [("FAB", 19.8, K), ("COL", 80, P), ("CUF", 160, P)]
+    assert rp.submit(t, [("FAB", 21, K), ("COL", 88, P), ("CUF", 144, P)])
+    assert not rp.submit(t, [("FAB", 20, K), ("COL", 89, P), ("CUF", 160, P)])
+    assert not rp.submit(t, [("COL", 80, P), ("CUF", 160, P)])   # fabric skipped
 
 
 def test_earlier_picks_count(rp):
@@ -120,8 +122,8 @@ def test_earlier_picks_count(rp):
 
 
 def test_no_batch_items_uses_pick_qty(rp):
-    assert rp.submit([], [("FAB", 71, K)], pick_qty=100)
-    assert not rp.submit([], [("FAB", 69, K)], pick_qty=100)
+    assert rp.submit([], [("FAB", 971, K)], pick_qty=1000)
+    assert not rp.submit([], [("FAB", 969, K)], pick_qty=1000)
 
 
 def test_other_pcs_keep_ten_percent(rp):

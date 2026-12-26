@@ -96,8 +96,7 @@ export const usePickOrderStore = defineStore('pickOrder', () => {
         alreadyPickedQty: target.already_picked_qty || 0,
         sessionQty,
         totalPicked,
-        // A small target can have a minimum of 0, but it can't be skipped.
-        withinTolerance: totalPicked > 0 && totalPicked >= target.tolerance_min && totalPicked <= target.tolerance_max,
+        withinTolerance: totalPicked >= target.tolerance_min && totalPicked <= target.tolerance_max,
         overTolerance: totalPicked > target.tolerance_max,
       }
     })

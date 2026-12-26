@@ -22,7 +22,7 @@ existed on production and were never fixture-exported).
 A supervisor sets a target weight (pick_qty) for a Work Order rather than
 pre-selecting exact rolls — the worker free-scans rolls until the
 cumulative picked weight falls within the allowance around that
-target (fabric +/-30 Kgs, collar +/-150 Pcs, cuff +/-300 Pcs).
+target (fabric +/-30 Kgs, collar +/-150 Pcs, cuff +/-300 Pcs, or 10% if less).
 Roll weights vary in the real world, so hitting an exact target
 roll-by-roll isn't practical — a tolerance band is.
 
