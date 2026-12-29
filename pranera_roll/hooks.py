@@ -66,6 +66,17 @@ doc_events = {
         "validate": "pranera_roll.outward_request_events.validate_outward_request",
         "on_trash": "pranera_roll.outward_request_events.on_trash_outward_request",
     },
+    # GSTIN Transfer: packing lists are cancelled with their invoice / receipt.
+    # Does nothing on documents that aren't between our own GSTINs.
+    "Sales Invoice": {
+        "on_cancel": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
+        "on_trash": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
+    },
+    "Purchase Receipt": {
+        "on_submit": "pranera_roll.gstin_transfer_events.on_receipt_submit",
+        "on_cancel": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
+        "on_trash": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
+    },
 }
 
 fixtures = [
