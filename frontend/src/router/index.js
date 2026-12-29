@@ -26,6 +26,10 @@ const routes = [
   { path: '/roll-app/verify-rolls',   component: () => import('@/pages/verify-rolls/VerifyRollsPage.vue') },
   { path: '/roll-app/outward-request', component: () => import('@/pages/outward-request/OutwardRequestPage.vue') },
 
+  // Sale between our own GSTINs: ?invoice=… opens one invoice
+  { path: '/roll-app/gstin-transfer', component: () => import('@/pages/gstin-transfer/GstinTransferPage.vue') },
+  { path: '/roll-app/gstin-sell',     component: () => import('@/pages/gstin-transfer/GstinSellPage.vue') },
+
   // Opened from a row on My Pick Orders (not in the menu itself)
   { path: '/roll-app/roll-wise-pick-order-execution', component: () => import('@/pages/roll-wise-pick-order-execution/RollWisePickOrderExecutionPage.vue') },
 

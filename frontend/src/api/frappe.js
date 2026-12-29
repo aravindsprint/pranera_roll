@@ -570,3 +570,29 @@ export const getOutwardPickDefaults = (name) =>
 
 export const createOutwardRollPickAssignment = (payload) =>
   call(`${OR_API}.create_roll_pick_assignment`, payload).then(r => r.message)
+
+// ── GSTIN Transfer (Tamil Nadu invoice → Maharashtra receipt) ────────────────
+// pranera_roll/api/gstin_transfer.py (rules: pranera_roll/gstin_rules.py).
+const GT_API = 'pranera_roll.api.gstin_transfer'
+const gt = (method, args) => call(`${GT_API}.${method}`, args).then(r => r.message)
+
+// { gstins, from_gstin, to_gstin, rows } — no route given: Tamil Nadu → Maharashtra
+export const listGstinTransfers = ({ fromGstin, toGstin, fromDate, toDate, txt } = {}) =>
+  gt('list_transfers', {
+    from_gstin: fromGstin || undefined, to_gstin: toGstin || undefined,
+    from_date: fromDate || undefined, to_date: toDate || undefined, txt: txt || undefined,
+  })
+export const getGstinTransfer = (name) => gt('get_transfer', { name })
+export const getSuggestedRolls = (name) => gt('get_suggested_rolls', { name })
+export const addPackingLists = (name, rolls) => gt('add_packing_lists', { name, rolls })
+export const cancelPackingList = (packingList) => gt('cancel_packing_list', { packing_list: packingList })
+export const getReceiptDefaults = (name) => gt('get_receipt_defaults', { name })
+export const createGstinReceipt = (payload) => gt('create_receipt', payload)
+export const getSellOptions = (fromGstin, toGstin) =>
+  gt('get_sell_options', { from_gstin: fromGstin, to_gstin: toGstin })
+export const searchPickTransfers = (txt) => gt('search_pick_transfers', { txt }).then(r => r || [])
+export const getPickTransfer = (stockEntry, fromGstin) =>
+  gt('get_pick_transfer', { stock_entry: stockEntry, from_gstin: fromGstin })
+export const resolveSaleRoll = (value, { batches, fromGstin, invoice } = {}) =>
+  gt('resolve_roll', { value, batches: batches || undefined, from_gstin: fromGstin, invoice })
+export const createGstinSalesInvoice = (payload) => gt('create_sales_invoice', payload)

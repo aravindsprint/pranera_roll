@@ -1,0 +1,176 @@
+"""
+pranera_roll/gstin_rules.py
+
+Plain rules behind the GSTIN Transfer pages (api/gstin_transfer.py). No
+database access here, so they run without a site: tests/test_gstin_rules.py.
+
+A GSTIN transfer is a sale from one of the company's own GSTINs to another:
+same PAN (characters 3-12 of the GSTIN), different GSTIN. The sending side
+makes a Sales Invoice; the receiving side makes a Purchase Receipt whose
+`sales_invoice` field names that invoice.
+"""
+import re
+
+QTY_EPSILON = 0.01
+# Pick-list roll weights and the billed qty of a batch differ slightly (e.g.
+# 354.8 picked, 355.0 billed). Within this, all rolls = the full billed qty.
+FULL_BATCH_PCT = 0.02
+# Rolls packed against a batch may not exceed the billed qty by more than this.
+OVER_PACK_PCT = 0.05
+
+PENDING, DRAFT, PARTIAL, RECEIVED = "Pending", "Draft Receipt", "Partly Received", "Received"
+
+# GST state code -> (state, short name in the tax template names, letter in the receipt series)
+STATES = {
+    "33": ("Tamil Nadu", "TN", "T"),
+    "27": ("Maharashtra", "MH", "M"),
+    "24": ("Gujarat", "GJ", "S"),
+    "23": ("Madhya Pradesh", "MP", ""),
+}
+# Sales Invoice series per (from state, to state), as used on erp.pranera.in
+SALES_SERIES = {("33", "27"): "PTMH", ("33", "24"): "PTST", ("24", "33"): "STPT", ("27", "33"): "MHPT"}
+
+
+def flt(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def is_own_transfer(from_gstin, to_gstin):
+    a, b = (from_gstin or "").strip(), (to_gstin or "").strip()
+    return len(a) == 15 and len(b) == 15 and a != b and a[2:12] == b[2:12]
+
+
+def state_name(gstin):
+    code = (gstin or "")[:2]
+    return STATES[code][0] if code in STATES else code
+
+
+def state_short(gstin):
+    code = (gstin or "")[:2]
+    return STATES[code][1] if code in STATES else code
+
+
+def receipt_series_prefix(from_gstin, to_gstin):
+    """IRECTM for Tamil Nadu -> Maharashtra."""
+    letters = [STATES.get((g or "")[:2], ("", "", ""))[2] for g in (from_gstin, to_gstin)]
+    return "IREC" + "".join(letters) if all(letters) else None
+
+
+def sales_series_prefix(from_gstin, to_gstin):
+    return SALES_SERIES.get(((from_gstin or "")[:2], (to_gstin or "")[:2]))
+
+
+def choose_series(options, prefix, year, month):
+    """The option for `prefix` in the financial year of the date (Apr-Mar):
+    IRECTM + Dec 2026 -> "IRECTM26/.#". None when it isn't in the list."""
+    if not prefix:
+        return None
+    fy = (year if month >= 4 else year - 1) % 100
+    for opt in options or []:
+        if re.match(rf"^{re.escape(prefix)}{fy:02d}/", (opt or "").strip()):
+            return opt.strip()
+    return None
+
+
+# ── Lines: invoiced vs received ───────────────────────────────────────────
+
+def build_lines(invoice_rows, return_rows=()):
+    """One line per (item, batch) from the invoice rows, less credit notes."""
+    lines = {}
+    for r in invoice_rows:
+        key = (r["item_code"], r.get("batch_no") or "")
+        line = lines.setdefault(key, {
+            "item_code": key[0], "batch": key[1], "uom": r.get("stock_uom") or "",
+            "item_name": r.get("item_name") or "", "qty": 0.0, "received": 0.0, "in_draft": 0.0,
+        })
+        line["qty"] += flt(r.get("stock_qty"))
+    for r in return_rows:
+        line = lines.get((r["item_code"], r.get("batch_no") or ""))
+        if line:
+            line["qty"] = max(0.0, line["qty"] - abs(flt(r.get("stock_qty"))))
+    return list(lines.values())
+
+
+def apply_receipts(lines, receipt_rows):
+    """Adds receipt qty to the lines. A receipt row with the same item + batch
+    goes to that line; one whose batch is missing or different fills whatever
+    is still open on that item. Anything left over is returned as `extra`."""
+    by_key = {(l["item_code"], l["batch"]): l for l in lines}
+    loose, extra = [], []
+
+    def add(line, qty, docstatus):
+        line["received" if docstatus == 1 else "in_draft"] += qty
+
+    for r in receipt_rows:
+        line = by_key.get((r["item_code"], r.get("batch_no") or ""))
+        if line:
+            add(line, flt(r["stock_qty"]), r["docstatus"])
+        else:
+            loose.append(r)
+    for r in loose:
+        left = flt(r["stock_qty"])
+        for line in lines:
+            if left <= QTY_EPSILON:
+                break
+            if line["item_code"] != r["item_code"]:
+                continue
+            open_qty = line["qty"] - line["received"] - line["in_draft"]
+            if open_qty > QTY_EPSILON:
+                take = min(open_qty, left)
+                add(line, take, r["docstatus"])
+                left -= take
+        if left > QTY_EPSILON:
+            extra.append({"item_code": r["item_code"], "batch": r.get("batch_no") or "", "qty": round(left, 3)})
+    for line in lines:
+        for f in ("qty", "received", "in_draft"):
+            line[f] = round(line[f], 3)
+        line["balance"] = round(max(0.0, line["qty"] - line["received"] - line["in_draft"]), 3)
+    return extra
+
+
+def transfer_status(lines, receipts):
+    """receipts: [{docstatus}] of the invoice, cancelled ones left out."""
+    if not [r for r in receipts if r["docstatus"] < 2]:
+        return PENDING
+    if all(l["qty"] - l["received"] <= QTY_EPSILON for l in lines):
+        return RECEIVED
+    if any(r["docstatus"] == 0 for r in receipts):
+        return DRAFT
+    return PARTIAL
+
+
+# ── Rolls ─────────────────────────────────────────────────────────────────
+
+def roll_key(batch, roll):
+    """Roll numbers repeat across QI reports, so a roll is always batch + number."""
+    return f"{batch or ''}|{str(roll or '').strip()}"
+
+
+def parse_sticker(value):
+    """(roll_no, batch or None, item or None) of a scanned sticker.
+        item#batch#lot#roll   QI finish-roll sticker
+        item#batch#roll  /  item#work order#roll   Roll stickers
+        roll                  typed number"""
+    parts = [p.strip() for p in (value or "").strip().split("#")]
+    if len(parts) < 3:
+        return ("", parts[1] or None, parts[0] or None) if len(parts) == 2 else (parts[0], None, None)
+    return parts[-1], parts[1] or None, parts[0] or None
+
+
+def receipt_qty(balance, open_rolls_qty, received_qty, all_received):
+    """Qty to receive on a batch from the rolls that were ticked.
+
+    Every open roll arrived and their total is within 2% of the open qty:
+    the full open qty, so weighing differences don't leave 0.2 kg pending.
+    Otherwise the rolls' own total, never more than what is still open."""
+    balance, received_qty = flt(balance), flt(received_qty)
+    if all_received and abs(flt(open_rolls_qty) - balance) <= balance * FULL_BATCH_PCT:
+        return round(balance, 3)
+    return round(min(received_qty, balance), 3)
+
+
+def over_packed(invoiced, packed):
+    return flt(packed) > flt(invoiced) * (1 + OVER_PACK_PCT) + QTY_EPSILON

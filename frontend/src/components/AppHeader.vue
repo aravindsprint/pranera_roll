@@ -32,6 +32,14 @@
             <span class="ah-link__icon">📤</span><span>Outward Request</span>
           </button>
 
+          <div class="ah-section" style="margin-top:8px">GSTIN TRANSFER</div>
+          <button class="ah-link" :class="{ 'ah-link--active': active === 'gstin-transfer' }" @click="go('/roll-app/gstin-transfer')">
+            <span class="ah-link__icon">🚚</span><span>GSTIN Transfer</span>
+          </button>
+          <button class="ah-link" :class="{ 'ah-link--active': active === 'gstin-sell' }" @click="go('/roll-app/gstin-sell')">
+            <span class="ah-link__icon">🧾</span><span>Sell to Own GSTIN</span>
+          </button>
+
           <div class="ah-section" style="margin-top:8px">ROLLS</div>
           <button class="ah-link" :class="{ 'ah-link--active': active === 'create-rolls' }" @click="go('/roll-app/create-rolls')">
             <span class="ah-link__icon">✂️</span><span>Create Rolls</span>

@@ -8,6 +8,8 @@ Roll picking & roll management floor app for ERPNext — a trimmed duplicate of
 | My Pick Orders   | `/roll-app/my-pick-orders`              | Roll Pick Assignments assigned to the logged-in user → opens **Pick Order Execution** (`/roll-app/roll-wise-pick-order-execution`): QR scan rolls, allowance fabric ±30 Kgs / collar ±150 Pcs / cuff ±300 Pcs (or 10% if less) each checked separately, change source/target warehouse, submit as Draft/Submitted Stock Entry |
 | Create Pick Order | `/roll-app/create-pick-order`           | Supervisor creates + submits a Roll Pick Assignment (pick type, roll source, Work/Sales Order, warehouses, batch items or pick qty, assigned worker) |
 | Outward Request  | `/roll-app/outward-request`             | Request to send material From one building To another against a Work Order (one request per WO) or subcontracted PO. Batch dropdown lists batch + warehouse pairs in the From building with stock, qty reserved by other open requests, and free qty |
+| GSTIN Transfer   | `/roll-app/gstin-transfer`              | Invoices between our own GSTINs (opens on Tamil Nadu → Maharashtra) with their purchase receipt status: no receipt / draft / partly / received, and receipts booked into the wrong state or without GST. `?invoice=…` opens one invoice: receive it roll by roll (creates the Purchase Receipt), or add its packing lists |
+| Sell to Own GSTIN | `/roll-app/gstin-sell`                 | Load a pick-list transfer, add / remove rolls by scanning → **draft** Sales Invoice with Roll Packing Lists linked |
 | Stock            | `/roll-app/stock`                       | Two tabs. **Warehouse-wise**: batch stock in one warehouse (Stock Ledger balance) with roll numbers; scan a warehouse label, roll sticker or batch to jump/filter. **Batch-wise** (`?view=batch&batch=…`): search or scan a batch / roll sticker to see every warehouse holding it with live qty (auto-refreshes every 15s, changes highlighted), rolls and last movement; tap a warehouse or batch to jump between the tabs |
 | Create Rolls     | `/roll-app/create-rolls`                | Cut Rolls / Purchase Order / Subcontract Order tabs, QR label printing |
 | Rolls            | `/roll-app/rolls`                       | Search, view, edit, create, delete rolls; Roll Packing List; QR |
@@ -23,6 +25,9 @@ pranera_roll/
     ├── api/pick_order.py         worker-side pick-order endpoints + Create Pick Order
     ├── api/stock.py              Stock page: get_warehouse_stock, get_batch_stock, search_batches, resolve_scan
     ├── api/outward_request.py    Outward Request page: items, batch stock + reservations, save, pick assignment
+    ├── api/gstin_transfer.py     GSTIN Transfer pages: tracking, draft Sales Invoice, packing lists, Purchase Receipt
+    ├── gstin_rules.py            its rules without database access (tests/test_gstin_rules.py)
+    ├── gstin_transfer_events.py  packing lists are cancelled with their invoice / receipt
     ├── outward_request_events.py one-request-per-WO / From / warehouse rules; status-tracking fallback
     ├── api/roll_pick.py          create_roll_picking_entry + helpers (from knit.py)
     ├── pick_qty_summary.py       Roll Pick Assignment.validate
@@ -50,3 +55,18 @@ Still depends on the shared site Server Scripts: `knit_get_csrf`,
 `knit_cut_roll`, `knit_create_po_so_roll`, `knit_get_po_items`,
 `knit_get_so_items`, `knit_create_roll`, `knit_save_roll_data`,
 `knit_delete_roll`.
+
+## GSTIN Transfer
+
+* ERPNext desk dashboard: `/app/gstin-transfer` (Page in Roll Module), same data as the Roll App page.
+* The two sides are linked by `Purchase Receipt.sales_invoice`; rolls by `Roll Packing List.document_type /
+  document_name` (one list per batch).
+* **QI roll numbers are not Roll records.** Finished rolls are numbered by the QI reports and the numbers overlap
+  with the Roll doctype, so they go into `Roll Packing List Item.qi_roll_no`; `roll_no` stays empty. Anything that
+  reads packing lists of sales / receipts must look at both fields. pranera_roll_ledger only reads `roll_no`, so
+  teach it `qi_roll_no` before turning the Roll Ledger on for Sales Invoice / Purchase Receipt.
+* A warehouse can receive for a GSTIN when its Address has that GSTIN, its Building has that state, or its building
+  already received for that GSTIN. Buildings another of our GSTINs sells from are never offered.
+* Supplier, billing address and "received at" follow the last submitted receipt of the route; tax templates are
+  `OUT STATE <state> - PSS`; series are `PTMH` (sale) and `IRECTM` (receipt). Each April add the new year's series.
+* Deploying needs `bench --site erp.pranera.in migrate` (patch v1_5 adds the two packing-list fields).
