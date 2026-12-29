@@ -5,6 +5,8 @@ Purchase Order items for the Create Rolls page's "Purchase Order" tab.
 import frappe
 from frappe import _
 
+from pranera_roll.access import FLOOR, require
+
 
 @frappe.whitelist()
 def get_po_items(purchase_order):
@@ -14,6 +16,7 @@ def get_po_items(purchase_order):
     the Roll failed with "Could not find Project". `project` is now the PO
     row's Project; the Material Request is used only when the row has no
     Project and a Project of that name exists."""
+    require(FLOOR)
     if not purchase_order:
         frappe.throw(_("purchase_order is required"))
     frappe.has_permission("Purchase Order", "read", purchase_order, throw=True)

@@ -101,6 +101,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
 
+from pranera_roll.access import FLOOR, require
 from pranera_roll.api.roll_pick import (
     create_roll_picking_entry, get_batch_warehouse_overrides, get_pick_qty_targets,
     _batch_qty_in_warehouse,
@@ -714,6 +715,7 @@ def get_my_pick_orders():
     since a Pending/In Progress Assignment's only progress lives in its
     persisted-but-unsubmitted scanned_rolls (once submitted, status flips to
     Completed and it drops out of this list entirely)."""
+    require(FLOOR)
     assignments = frappe.get_all(
         "Roll Pick Assignment",
         filters={
@@ -759,6 +761,7 @@ def get_pick_order_detail(name):
     already been picked in prior submitted sessions, and whatever's
     currently scanned-but-not-yet-submitted (persisted, so a worker
     resuming mid-way sees exactly where they left off)."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", name)
     _assert_assigned_to_me(doc)
 
@@ -880,6 +883,7 @@ def update_pick_order_execution(pick_order, source_warehouse=None, target_wareho
     the moment they were scanned, so leaving them on a stale value after
     the worker corrects the warehouse would silently misstate where that
     material actually came from."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
 
@@ -925,6 +929,7 @@ def scan_pick_order_roll(pick_order, roll_no, source_warehouse, chosen_batch=Non
     can't tell which one it's in, nothing is recorded: the response is
     {"needs_batch_choice": True, "candidates": [...]} and the app asks the
     worker to pick one, then calls again with chosen_batch."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
 
@@ -1304,6 +1309,7 @@ def remove_scanned_roll(pick_order, roll_no, qi_report=None):
     """Removes a persisted (not-yet-submitted) roll from this Assignment's
     scan session — the server-side counterpart to the execution page's
     per-row remove button."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
 
@@ -1335,6 +1341,7 @@ def update_scanned_roll_qty(pick_order, roll_no, qty, qi_report=None):
     Roll Wise Pick List and Stock Entry from qty, so the edited figure is
     what actually moves. The tolerance is still enforced on submit
     against the edited totals."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
 
@@ -1391,6 +1398,7 @@ def submit_pick_order(pick_order, posting_date, submit_stock_entry=1):
     submit manually later (e.g. a supervisor sign-off before material
     actually moves); pass 1 (default, "Create Pick Entry - Submit") for
     the normal immediate-submit flow."""
+    require(FLOOR)
     doc = frappe.get_doc("Roll Pick Assignment", pick_order)
     _assert_assigned_to_me(doc)
 
@@ -1502,6 +1510,7 @@ def get_batch_pick_info(batch):
     """Create Pick Order → one Batch Items row: the batch's item and
     stock UOM (Roll Pick Batch Item fetches the same on save), plus the
     user's building warehouses with this batch's qty, stock-holding first."""
+    require(FLOOR)
     info = frappe.db.get_value("Batch", batch, ["item", "stock_uom"], as_dict=True)
     if not info:
         frappe.throw(frappe._("Batch {0} not found").format(batch))
@@ -1524,6 +1533,7 @@ def get_pick_order_warehouses():
     warehouses of the user's building (Warehouse.building); `target` = every
     leaf, enabled warehouse (a pick can land in another building, e.g. a
     subcontractor's job-work warehouse)."""
+    require(FLOOR)
     building = _user_building()
     all_wh = frappe.get_all(
         "Warehouse",
@@ -1538,6 +1548,7 @@ def get_pick_order_warehouses():
 
 @frappe.whitelist()
 def search_work_orders(txt=None):
+    require(FLOOR)
     filters = {}
     if txt:
         filters["name"] = ["like", f"%{txt}%"]
@@ -1552,6 +1563,7 @@ def search_work_orders(txt=None):
 
 @frappe.whitelist()
 def search_sales_orders(txt=None):
+    require(FLOOR)
     filters = {"docstatus": 1}
     if txt:
         filters["name"] = ["like", f"%{txt}%"]
@@ -1566,6 +1578,7 @@ def search_sales_orders(txt=None):
 
 @frappe.whitelist()
 def search_batches(txt=None):
+    require(FLOOR)
     filters = {}
     if txt:
         filters["name"] = ["like", f"%{txt}%"]
@@ -1580,6 +1593,7 @@ def search_batches(txt=None):
 
 @frappe.whitelist()
 def search_assignable_users(txt=None):
+    require(FLOOR)
     filters = {"enabled": 1}
     if txt:
         filters["full_name"] = ["like", f"%{txt}%"]
@@ -1623,6 +1637,7 @@ def create_pick_order(pick_type, source_warehouse, target_warehouse, assigned_to
     produced". One row covers the single-batch case; multiple rows cover
     the multi-batch case — same child table either way.
     """
+    require(FLOOR)
     if not assigned_to:
         frappe.throw(_("Assigned To is required"))
 

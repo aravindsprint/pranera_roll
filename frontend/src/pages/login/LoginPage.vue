@@ -90,7 +90,7 @@ async function handleLogin() {
   try {
     await auth.login(email.value, password.value)
     loadingMsg.value = 'Redirecting...'
-    const dest = typeof route.query.redirect === 'string' ? route.query.redirect : '/roll-app/my-pick-orders'
+    const dest = typeof route.query.redirect === 'string' ? route.query.redirect : '/roll-app'
     // Full page reload on purpose — re-runs main.js against the fresh
     // session cookie from scratch, same as a manual browser refresh
     // (which is the one thing that's proven to reliably pick up a brand

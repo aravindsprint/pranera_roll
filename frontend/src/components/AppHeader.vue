@@ -18,42 +18,42 @@
         </div>
 
         <nav class="ah-nav">
-          <div class="ah-section">PICKING</div>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'my-pick-orders' || active === 'pick-execution' }" @click="go('/roll-app/my-pick-orders')">
+          <div class="ah-section" v-if="can('floor')">PICKING</div>
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'my-pick-orders' || active === 'pick-execution' }" @click="go('/roll-app/my-pick-orders')">
             <span class="ah-link__icon">✅</span><span>My Pick Orders</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'create-pick-order' }" @click="go('/roll-app/create-pick-order')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'create-pick-order' }" @click="go('/roll-app/create-pick-order')">
             <span class="ah-link__icon">📝</span><span>Create Pick Order</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'verify-rolls' }" @click="go('/roll-app/verify-rolls')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'verify-rolls' }" @click="go('/roll-app/verify-rolls')">
             <span class="ah-link__icon">🔎</span><span>Verify Rolls</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'outward-request' }" @click="go('/roll-app/outward-request')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'outward-request' }" @click="go('/roll-app/outward-request')">
             <span class="ah-link__icon">📤</span><span>Outward Request</span>
           </button>
 
-          <div class="ah-section" style="margin-top:8px">GSTIN TRANSFER</div>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'gstin-transfer' }" @click="go('/roll-app/gstin-transfer')">
+          <div class="ah-section" style="margin-top:8px" v-if="can(['gstin_send','gstin_receive'])">GSTIN TRANSFER</div>
+          <button v-if="can(['gstin_send','gstin_receive'])" class="ah-link" :class="{ 'ah-link--active': active === 'gstin-transfer' }" @click="go('/roll-app/gstin-transfer')">
             <span class="ah-link__icon">🚚</span><span>GSTIN Transfer</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'gstin-sell' }" @click="go('/roll-app/gstin-sell')">
+          <button v-if="can('gstin_send')" class="ah-link" :class="{ 'ah-link--active': active === 'gstin-sell' }" @click="go('/roll-app/gstin-sell')">
             <span class="ah-link__icon">🧾</span><span>Sell to Own GSTIN</span>
           </button>
 
-          <div class="ah-section" style="margin-top:8px">ROLLS</div>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'create-rolls' }" @click="go('/roll-app/create-rolls')">
+          <div class="ah-section" style="margin-top:8px" v-if="can('floor')">ROLLS</div>
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'create-rolls' }" @click="go('/roll-app/create-rolls')">
             <span class="ah-link__icon">✂️</span><span>Create Rolls</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'rolls' }" @click="go('/roll-app/rolls')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'rolls' }" @click="go('/roll-app/rolls')">
             <span class="ah-link__icon">🧶</span><span>Rolls</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'qi-finish-rolls' }" @click="go('/roll-app/qi-finish-rolls')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'qi-finish-rolls' }" @click="go('/roll-app/qi-finish-rolls')">
             <span class="ah-link__icon">🏷️</span><span>QI Finish Rolls</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'qi-cc-finish-rolls' }" @click="go('/roll-app/qi-cc-finish-rolls')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'qi-cc-finish-rolls' }" @click="go('/roll-app/qi-cc-finish-rolls')">
             <span class="ah-link__icon">🎽</span><span>QI CC Finish Rolls</span>
           </button>
-          <button class="ah-link" :class="{ 'ah-link--active': active === 'stock' }" @click="go('/roll-app/stock')">
+          <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'stock' }" @click="go('/roll-app/stock')">
             <span class="ah-link__icon">📦</span><span>Stock</span>
           </button>
         </nav>
@@ -103,6 +103,7 @@
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { can } from '@/utils/access'
 
 const props = defineProps({
   title:    { type: String, default: '' },

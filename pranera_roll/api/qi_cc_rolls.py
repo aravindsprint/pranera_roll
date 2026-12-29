@@ -31,6 +31,8 @@ import math
 import frappe
 from frappe.utils import cint
 
+from pranera_roll.access import FLOOR, require
+
 QI_CC_DOCTYPE = "QI CC Report Details"
 MAX_ALL_MATCHING = 5000
 
@@ -194,6 +196,7 @@ def get_qi_cc_finish_rolls(search=None, start=0, page_length=20, all_matching=0)
     all_matching=1 ignores start/page_length and returns every matching
     row (capped at MAX_ALL_MATCHING) without mistakes — used by
     "Select all matching" (printing doesn't need them)."""
+    require(FLOOR)
     frappe.has_permission(QI_CC_DOCTYPE, "read", throw=True)
 
     where, params, match_mode = _build_where(search)

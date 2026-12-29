@@ -22,6 +22,8 @@ import json
 from frappe import _
 from frappe.utils import now_datetime, today, get_datetime, getdate, nowtime, cint, flt
 
+from pranera_roll.access import FLOOR, require
+
 # Allowed +/- quantity around a Pick Order's targets. Single source of truth —
 # pick_order.py sends these to the app. Fabric (all Kgs together), collar and
 # cuff are each checked on their own. Small targets get SMALL_TARGET_PCT of the
@@ -703,6 +705,7 @@ def get_packed_rolls(roll_nos):
     selected roll is in this map. Roll Packing List Item is a child
     table (not readable via /api/resource for most users), so this goes
     through the parent's read permission instead."""
+    require(FLOOR)
     if isinstance(roll_nos, str):
         roll_nos = frappe.parse_json(roll_nos)
     roll_nos = [r for r in (roll_nos or []) if r]

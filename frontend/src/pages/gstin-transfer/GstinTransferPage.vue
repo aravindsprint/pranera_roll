@@ -50,7 +50,7 @@
         <div class="card">
           <div class="gt-listhd">
             <h2 class="gt-h" style="margin:0">{{ tabLabel }}</h2>
-            <button class="btn btn-primary" @click="$router.push({ path: '/roll-app/gstin-sell', query: { from: filters.fromGstin, to: filters.toGstin } })">
+            <button v-if="can('gstin_send')" class="btn btn-primary" @click="$router.push({ path: '/roll-app/gstin-sell', query: { from: filters.fromGstin, to: filters.toGstin } })">
               + Sell goods
             </button>
           </div>
@@ -93,6 +93,7 @@ import { useAuthStore } from '@/stores/auth'
 import AppHeader from '@/components/AppHeader.vue'
 import TransferDetail from './TransferDetail.vue'
 import { listGstinTransfers } from '@/api/frappe'
+import { can } from '@/utils/access'
 import { STATUSES, STATUS_CLASS, num, money, day } from '@/utils/gstinTransfer'
 
 const auth = useAuthStore()

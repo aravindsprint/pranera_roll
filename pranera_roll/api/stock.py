@@ -38,11 +38,14 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from pranera_roll.access import FLOOR, require
+
 QTY_EPSILON = 0.001
 
 
 @frappe.whitelist()
 def get_warehouse_stock(warehouse):
+    require(FLOOR)
     if not warehouse or not frappe.db.exists("Warehouse", warehouse):
         frappe.throw(_("Warehouse {0} not found").format(warehouse))
     frappe.has_permission("Warehouse", "read", warehouse, throw=True)
@@ -109,6 +112,7 @@ def get_warehouse_stock(warehouse):
 
 @frappe.whitelist()
 def get_batch_stock(batch):
+    require(FLOOR)
     batch = (batch or "").strip()
     if not batch or not frappe.db.exists("Batch", batch):
         frappe.throw(_("Batch {0} not found").format(batch))
@@ -198,6 +202,7 @@ def get_batch_stock(batch):
 
 @frappe.whitelist()
 def search_batches(txt="", limit=20):
+    require(FLOOR)
     txt = (txt or "").strip()
     filters = {"disabled": 0}
     if txt:
@@ -221,6 +226,7 @@ def search_batches(txt="", limit=20):
 
 @frappe.whitelist()
 def resolve_scan(value):
+    require(FLOOR)
     value = (value or "").strip()
     if not value:
         frappe.throw(_("Empty scan"))

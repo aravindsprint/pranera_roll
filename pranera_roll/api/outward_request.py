@@ -29,6 +29,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, nowdate, now_datetime
 
+from pranera_roll.access import FLOOR, require
 from pranera_roll.outward_request_events import existing_request_for_work_order
 from pranera_roll.utils import knit_app_owns_hooks
 
@@ -54,6 +55,7 @@ def _has_field(doctype, fieldname):
 
 @frappe.whitelist()
 def get_outward_request_items(work_order=None, purchase_order=None, from_building=None, name=None):
+    require(FLOOR)
     if bool(work_order) == bool(purchase_order):
         frappe.throw(_("Pass either a Work Order or a Purchase Order"))
 
@@ -324,6 +326,7 @@ def search_batch_stock(item_code, txt=None, work_order=None, purchase_order=None
     holding stock of this item — only enabled batches of the source
     document's project(s), only warehouses of the From building — with the
     stock / reserved / available numbers described at the top."""
+    require(FLOOR)
     if not item_code:
         return []
     frappe.has_permission("Batch", "read", throw=True)
@@ -382,6 +385,7 @@ def _like_prefix(value):
 @frappe.whitelist()
 def save_outward_request(date=None, from_building=None, to_building=None, work_order=None,
                          purchase_order=None, items=None, name=None):
+    require(FLOOR)
     items = frappe.parse_json(items) if isinstance(items, str) else (items or [])
     if not from_building:
         frappe.throw(_("From is required"))
@@ -413,6 +417,7 @@ def save_outward_request(date=None, from_building=None, to_building=None, work_o
 
 @frappe.whitelist()
 def get_outward_request(name):
+    require(FLOOR)
     doc = frappe.get_doc("Outward Request", name)
     doc.check_permission("read")
     out = doc.as_dict()
@@ -439,6 +444,7 @@ def get_outward_request(name):
 def get_outward_request_config():
     """Same-day cut-off rules from pranera_knit when installed; otherwise
     plain "today or later" with no approval step."""
+    require(FLOOR)
     knit_config = _knit("api.outward_request.get_outward_request_config")
     if knit_config:
         return knit_config()
@@ -460,16 +466,19 @@ def _decide(name, approve, remarks):
 
 @frappe.whitelist()
 def approve_same_day(name, remarks=None):
+    require(FLOOR)
     return _decide(name, True, remarks)
 
 
 @frappe.whitelist()
 def reject_same_day(name, remarks=None):
+    require(FLOOR)
     return _decide(name, False, remarks)
 
 
 @frappe.whitelist()
 def list_outward_requests(request_status=None, txt=None, limit=50, same_day_approval=None):
+    require(FLOOR)
     filters = {}
     if request_status:
         filters["request_status"] = request_status
@@ -506,6 +515,7 @@ def list_outward_requests(request_status=None, txt=None, limit=50, same_day_appr
 
 @frappe.whitelist()
 def get_buildings():
+    require(FLOOR)
     return frappe.get_all(
         "Building", filters={"disabled": 0},
         fields=["name", "building_name", "building_code", "city"],
@@ -517,6 +527,7 @@ def get_buildings():
 def search_work_orders(txt=None):
     """Submitted Work Orders, each with the Outward Request it already has
     (if any) so the page can say so before fetching."""
+    require(FLOOR)
     filters = {"docstatus": 1}
     if txt:
         filters["name"] = ["like", f"%{txt}%"]
@@ -539,6 +550,7 @@ def search_work_orders(txt=None):
 
 @frappe.whitelist()
 def search_purchase_orders(txt=None):
+    require(FLOOR)
     filters = {"docstatus": 1, "is_subcontracted": 1}
     if txt:
         filters["name"] = ["like", f"%{txt}%"]
@@ -628,6 +640,7 @@ def _assert_cleared(doc):
 
 @frappe.whitelist()
 def get_pick_assignment_defaults(name):
+    require(FLOOR)
     doc = frappe.get_doc("Outward Request", name)
     doc.check_permission("read")
     _assert_cleared(doc)
@@ -638,6 +651,7 @@ def get_pick_assignment_defaults(name):
 def create_roll_pick_assignment(name, source_warehouse, target_warehouse, assigned_to,
                                 subcontracting_order=None, pick_qty=None, remarks=None,
                                 roll_source=None):
+    require(FLOOR)
     from pranera_roll.api.pick_order import create_pick_order
 
     doc = frappe.get_doc("Outward Request", name)

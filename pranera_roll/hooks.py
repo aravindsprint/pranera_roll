@@ -82,5 +82,9 @@ doc_events = {
 fixtures = [
     # Shared worker role for the Roll Pick Assignment flow (same record
     # pranera_knit ships — syncing it from both apps is harmless).
-    {"doctype": "Role", "filters": [["name", "in", ["Roll Picker"]]]},
+    {"doctype": "Role", "filters": [["name", "in", [
+        "Roll Picker",
+        # Parts of the app, see access.py
+        "Roll App User", "GSTIN Transfer Sender", "GSTIN Transfer Receiver",
+    ]]]},
 ]
