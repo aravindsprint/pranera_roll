@@ -20,7 +20,7 @@ public URL.
 import frappe
 import json
 from frappe import _
-from frappe.utils import now_datetime, today, get_datetime, nowtime, cint, flt
+from frappe.utils import now_datetime, today, get_datetime, getdate, nowtime, cint, flt
 
 # Allowed +/- quantity around a Pick Order's targets. Single source of truth —
 # pick_order.py sends these to the app. Fabric (all Kgs together), collar and
@@ -33,6 +33,39 @@ PCS_TOLERANCE = {COLLAR: 150.0, CUFF: 300.0}
 # nor cuff).
 SMALL_TARGET_PCT = 0.10
 
+
+
+def transfer_series(warehouse_pairs, posting_date=None):
+    """Material Transfer naming series by building (Warehouse.building):
+    BM/ when every source and target warehouse is in the same building (moving inside the
+    building), MT/ otherwise: building to building, to or from an In Transit warehouse
+    (Warehouse Category "In Transit" or Warehouse Type "Transit"), or a warehouse with no
+    building set.
+    The year part follows the posting date when that series exists (BM/27/ in 2027),
+    else the latest one in the Stock Entry series list (BM/26/)."""
+    whs = {w for pair in warehouse_pairs for w in pair if w}
+    wmeta = frappe.get_meta("Warehouse")
+    flds = ["name", "building"] + [f for f in ("warehouse_type", "warehouse_category") if wmeta.has_field(f)]
+    info = {w.name: w for w in frappe.get_all("Warehouse", filters={"name": ["in", list(whs)]}, fields=flds)} if whs else {}
+    buildings = {n: w.get("building") for n, w in info.items()}
+    # a move to or from an In Transit warehouse is building to building (MT/), even when the
+    # In Transit warehouse is set to the receiving building
+    transit = {n for n, w in info.items() if w.get("warehouse_category") == "In Transit" or w.get("warehouse_type") == "Transit"}
+    pairs = [(s, t) for s, t in warehouse_pairs if s or t]
+    inside = bool(pairs) and all(
+        s not in transit and t not in transit and s and t
+        and buildings.get(s) and buildings.get(s) == buildings.get(t) for s, t in pairs)
+    return _series_for("BM" if inside else "MT", posting_date)
+
+
+def _series_for(prefix, posting_date=None):
+    import re
+    options = [o.strip() for o in (frappe.get_meta("Stock Entry").get_options("naming_series") or "").split("\n")]
+    want = "{0}/{1}/".format(prefix, getdate(posting_date or today()).strftime("%y"))
+    if want in options:
+        return want
+    same = sorted(o for o in options if re.fullmatch(re.escape(prefix) + r"/\d{2}/", o))
+    return same[-1] if same else "{0}/26/".format(prefix)
 
 def _get_warehouse_address(warehouse):
     """
@@ -279,9 +312,10 @@ def create_roll_picking_entry(pick_type=None, document_name=None, document=None,
           GKF "pick the whole batch" flow) skips this child table.
 
       STEP 2 — create + submit a Stock Entry (Material Transfer):
-        * naming_series is "MT/26/" for pick_type == "To Work Order" (Material
-          Transfer for Manufacture), "RFB/26/" for "To Sales Order" (ready
-          for billing), otherwise "BM/26/".
+        * naming_series is "RFB/26/" for "To Sales Order" (ready for billing);
+          otherwise by building (transfer_series): "BM/26/" when every source
+          and target warehouse is in the same building, "MT/26/" building to
+          building.
         * items are grouped by (item_code, batch_no) so multiple rolls of the
           same item/batch collapse into a single Stock Entry Detail row.
         * custom_batch_wise_packing_summary carries the batch/qty/roll-count
@@ -492,12 +526,13 @@ def create_roll_picking_entry(pick_type=None, document_name=None, document=None,
                     "uom":         b["uom"],
                 }
 
-        if pick_type == "To Work Order":
-            naming_series = "MT/26/"
-        elif pick_type == "To Sales Order":
+        if pick_type == "To Sales Order":
             naming_series = "RFB/26/"
         else:
-            naming_series = "BM/26/"
+            # MT/ building to building, BM/ inside one building (Warehouse.building)
+            naming_series = transfer_series(
+                [(i["s_warehouse"], i["t_warehouse"]) for i in stock_entry_items.values()]
+                or [(source_warehouse, target_warehouse)], posting_date)
 
         se = frappe.new_doc("Stock Entry")
         se.naming_series         = naming_series
