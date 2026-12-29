@@ -58,6 +58,7 @@ Still depends on the shared site Server Scripts: `knit_get_csrf`,
 
 ## GSTIN Transfer
 
+* ERPNext desk dashboard: `/app/gstin-transfer` (Page in Roll Module), same data as the Roll App page.
 * The two sides are linked by `Purchase Receipt.sales_invoice`; rolls by `Roll Packing List.document_type /
   document_name` (one list per batch).
 * **QI roll numbers are not Roll records.** Finished rolls are numbered by the QI reports and the numbers overlap
