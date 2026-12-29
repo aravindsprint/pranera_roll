@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { getEmployeeDetails, ensureCSRF, resetCSRF } from '@/api/frappe'
+import { clearAccess } from '@/utils/access'
 
 export const useAuthStore = defineStore('auth', () => {
   // Read from Frappe session injected in www/roll-app.html
@@ -161,6 +162,7 @@ export const useAuthStore = defineStore('auth', () => {
       // call didn't land.
     }
     clearCache()
+    clearAccess()
     resetCSRF()
     if (window.__FRAPPE_SESSION__) window.__FRAPPE_SESSION__.user = 'Guest'
     frappeUser.value = 'Guest'

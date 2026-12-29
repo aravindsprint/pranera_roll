@@ -48,8 +48,6 @@ Both apps can live on the same site (erp.pranera.in):
   installed (it already runs the identical logic) and take over automatically
   if it's ever uninstalled.
 * Patches are idempotent — no-ops where pranera_knit already applied them.
-* Login access uses the same Employee flag as the Knit app
-  (`custom_can_access_knitting_app`).
 
 Still depends on the shared site Server Scripts: `knit_get_csrf`,
 `knit_cut_roll`, `knit_create_po_so_roll`, `knit_get_po_items`,
@@ -70,3 +68,20 @@ Still depends on the shared site Server Scripts: `knit_get_csrf`,
 * Supplier, billing address and "received at" follow the last submitted receipt of the route; tax templates are
   `OUT STATE <state> - PSS`; series are `PTMH` (sale) and `IRECTM` (receipt). Each April add the new year's series.
 * Deploying needs `bench --site erp.pranera.in migrate` (patch v1_5 adds the two packing-list fields).
+
+## Roles
+
+| Role | Opens |
+|---|---|
+| Roll App User | All floor pages (pick orders, rolls, QI rolls, stock, verify, outward request) |
+| GSTIN Transfer Sender | GSTIN Transfer, Sell to Own GSTIN, packing lists |
+| GSTIN Transfer Receiver | GSTIN Transfer: receive only |
+| System Manager | Everything |
+
+* Rules: `pranera_roll/access.py`; menu and routes: `frontend/src/utils/access.js`, `meta.needs` in the router.
+  **Every new whitelisted method should call `require(...)` first.**
+* The roles add to ERPNext's permissions and never replace them.
+* Patch v1_6 gives Roll App User to everyone who uses the app today. New users need the role added on their User.
+* `/app/gstin-transfer` (desk) needs only the right to read Sales Invoices.
+* Verify Rolls and roll creation call other apps' methods (`textiles_and_garments`, `knit_*` Server Scripts): the
+  pages are hidden without the role, but those methods keep their own permission rules.

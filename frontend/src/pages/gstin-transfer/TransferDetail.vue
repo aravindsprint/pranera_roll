@@ -212,7 +212,7 @@ const typedQty = computed(() => qtyLines.value
   .filter(q => q.qty > 0))
 const canReceive = computed(() => !saving.value && !!warehouse.value && (tickedRolls.value.length || typedQty.value.length))
 const receiveText = computed(() => [
-  tickedRolls.value.length ? `${tickedRolls.value.length} rolls` : '',
+  tickedRolls.value.length ? `${tickedRolls.value.length} roll${tickedRolls.value.length === 1 ? '' : 's'}` : '',
   typedQty.value.length ? qtyText(typedQty.value) : '',
 ].filter(Boolean).join(' + '))
 
@@ -342,7 +342,7 @@ watch(tab, () => { flash.value = null; error.value = ''; unsure.value = null })
 onMounted(async () => {
   try {
     show(await getGstinTransfer(props.name))
-    if (inv.value.docstatus === 0) tab.value = 'pack'
+    if (inv.value.docstatus === 0 || (t.value.can_pack && !t.value.can_receive)) tab.value = 'pack'
     restore()
     loadDefaults()
     loadSuggestion()

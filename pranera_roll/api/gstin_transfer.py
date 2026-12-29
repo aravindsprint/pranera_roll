@@ -29,6 +29,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
 
+from pranera_roll.access import RECEIVE, SEND, has_access, require
 from pranera_roll import gstin_rules as rules
 
 RPL, RPL_ITEM = "Roll Packing List", "Roll Packing List Item"
@@ -348,8 +349,8 @@ def get_transfer(name):
         } for r in sent],
         "packing_lists": _list_summary(d.sent + d.got),
         "can_pack": _can_pack(),
-        "can_receive": bool(frappe.has_permission(PR, "create")),
-        "can_submit_receipt": bool(frappe.has_permission(PR, "submit")),
+        "can_receive": has_access(RECEIVE) and bool(frappe.has_permission(PR, "create")),
+        "can_submit_receipt": has_access(RECEIVE) and bool(frappe.has_permission(PR, "submit")),
     }
 
 
@@ -468,6 +469,7 @@ def _already_sent(rolls, gstin, invoice=None):
 def resolve_roll(value, batches=None, from_gstin=None, invoice=None):
     """A scanned sticker / typed roll number on the sending side -> the roll.
     batches (optional): the batches it may belong to."""
+    require(SEND)
     from pranera_roll.api.pick_order import _get_qi_roll
 
     _check_read()
@@ -542,7 +544,7 @@ def _from_payload(p):
 # ── Packing lists ─────────────────────────────────────────────────────────
 
 def _can_pack():
-    return bool(frappe.has_permission(RPL, "create") or frappe.has_permission(SI, "create"))
+    return has_access(SEND) and bool(frappe.has_permission(RPL, "create") or frappe.has_permission(SI, "create"))
 
 
 def _make_packing_lists(document_type, document_name, transaction_type, rolls):
@@ -576,6 +578,7 @@ def _make_packing_lists(document_type, document_name, transaction_type, rolls):
 
 @frappe.whitelist()
 def get_suggested_rolls(name):
+    require(SEND)
     inv = _get_invoice(name)
     source, rolls = _suggested(inv)
     packed = {r.key for r in _packing_rows([(SI, name)])}
@@ -587,6 +590,7 @@ def get_suggested_rolls(name):
 @frappe.whitelist(methods=["POST"])
 def add_packing_lists(name, rolls):
     """Links rolls to an invoice (draft or submitted)."""
+    require(SEND)
     if not _can_pack():
         frappe.throw(_("You don't have permission to make packing lists"), frappe.PermissionError)
     inv = _get_invoice(name, for_update=True)
@@ -625,6 +629,7 @@ def add_packing_lists(name, rolls):
 @frappe.whitelist(methods=["POST"])
 def cancel_packing_list(packing_list):
     """Takes a batch's rolls off an invoice. Not once any of them is received."""
+    require(SEND)
     if not _can_pack():
         frappe.throw(_("You don't have permission to cancel packing lists"), frappe.PermissionError)
     doc = frappe.get_doc(RPL, packing_list)
@@ -648,6 +653,7 @@ def cancel_packing_list(packing_list):
 def get_sell_options(from_gstin, to_gstin):
     """Customers standing for the receiving GSTIN, their addresses, and what
     the last invoice to each one used."""
+    require(SEND)
     _check_read()
     if not rules.is_own_transfer(from_gstin, to_gstin):
         frappe.throw(_("Pick two different GSTINs of our own company"))
@@ -691,6 +697,7 @@ def _last_sale(from_gstin, to_gstin, customer=None):
 @frappe.whitelist()
 def search_pick_transfers(txt=None):
     """Submitted transfers made from a pick list, newest first."""
+    require(SEND)
     _check_read()
     if not frappe.get_meta("Stock Entry").has_field("custom_roll_wise_pick_list"):
         return []
@@ -706,6 +713,7 @@ def search_pick_transfers(txt=None):
 @frappe.whitelist()
 def get_pick_transfer(stock_entry, from_gstin=None):
     """Rolls that a pick-list transfer moved, and the warehouse they're in."""
+    require(SEND)
     _check_read()
     row = frappe.db.get_value("Stock Entry", stock_entry, ["name", "docstatus"], as_dict=True)
     if not row or row.docstatus != 1:
@@ -733,6 +741,7 @@ def _invoice_of_transfer(stock_entry):
 def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, warehouse, rolls,
                          shipping_address=None, stock_entry=None, purchase_by=None, purchaser_mobile_no=None):
     """Draft Sales Invoice, one row per batch, plus its packing lists."""
+    require(SEND)
     from pranera_roll.api.outward_request import _batch_balances
 
     frappe.has_permission(SI, "create", throw=True)
@@ -854,6 +863,7 @@ def _supplier_for(from_gstin, to_gstin, company):
 
 @frappe.whitelist()
 def get_receipt_defaults(name):
+    require(RECEIVE)
     inv = _get_invoice(name)
     supplier = _supplier_for(inv.company_gstin, inv.billing_address_gstin, inv.company)
     field = frappe.get_meta(PR).get_field("received_at")
@@ -873,6 +883,7 @@ def create_receipt(name, warehouse, rolls=None, quantities=None, received_at=Non
     rolls       roll keys ticked on the page (batches that have a roll list)
     quantities  [{item_code, batch, qty}] for lines without rolls
     Rates and tax come from the invoice; can be repeated for a part delivery."""
+    require(RECEIVE)
     frappe.has_permission(PR, "create", throw=True)
     inv = _get_invoice(name, for_update=True)
     if inv.docstatus != 1:
