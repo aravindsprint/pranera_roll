@@ -38,15 +38,23 @@ SMALL_TARGET_PCT = 0.10
 def transfer_series(warehouse_pairs, posting_date=None):
     """Material Transfer naming series by building (Warehouse.building):
     BM/ when every source and target warehouse is in the same building (moving inside the
-    building), MT/ otherwise (building to building, or a warehouse with no building set).
+    building), MT/ otherwise: building to building, to or from an In Transit warehouse
+    (Warehouse Category "In Transit" or Warehouse Type "Transit"), or a warehouse with no
+    building set.
     The year part follows the posting date when that series exists (BM/27/ in 2027),
     else the latest one in the Stock Entry series list (BM/26/)."""
     whs = {w for pair in warehouse_pairs for w in pair if w}
-    buildings = dict(frappe.get_all("Warehouse", filters={"name": ["in", list(whs)]},
-                                    fields=["name", "building"], as_list=True)) if whs else {}
+    wmeta = frappe.get_meta("Warehouse")
+    flds = ["name", "building"] + [f for f in ("warehouse_type", "warehouse_category") if wmeta.has_field(f)]
+    info = {w.name: w for w in frappe.get_all("Warehouse", filters={"name": ["in", list(whs)]}, fields=flds)} if whs else {}
+    buildings = {n: w.get("building") for n, w in info.items()}
+    # a move to or from an In Transit warehouse is building to building (MT/), even when the
+    # In Transit warehouse is set to the receiving building
+    transit = {n for n, w in info.items() if w.get("warehouse_category") == "In Transit" or w.get("warehouse_type") == "Transit"}
     pairs = [(s, t) for s, t in warehouse_pairs if s or t]
-    inside = bool(pairs) and all(s and t and buildings.get(s) and buildings.get(s) == buildings.get(t)
-                                 for s, t in pairs)
+    inside = bool(pairs) and all(
+        s not in transit and t not in transit and s and t
+        and buildings.get(s) and buildings.get(s) == buildings.get(t) for s, t in pairs)
     return _series_for("BM" if inside else "MT", posting_date)
 
 
