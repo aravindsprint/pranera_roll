@@ -42,6 +42,9 @@
           <button v-if="can('customer_sell')" class="ah-link" :class="{ 'ah-link--active': active === 'customer-sell' }" @click="go('/roll-app/customer-sell')">
             <span class="ah-link__icon">🛍️</span><span>Sell to Customer</span>
           </button>
+          <button v-if="can(['gstin_send','gstin_receive','customer_sell'])" class="ah-link" :class="{ 'ah-link--active': active === 'roll-stock' }" @click="go('/roll-app/roll-stock')">
+            <span class="ah-link__icon">🧮</span><span>Maharashtra Roll Stock</span>
+          </button>
 
           <div class="ah-section" style="margin-top:8px" v-if="can('floor')">ROLLS</div>
           <button v-if="can('floor')" class="ah-link" :class="{ 'ah-link--active': active === 'create-rolls' }" @click="go('/roll-app/create-rolls')">

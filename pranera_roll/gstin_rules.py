@@ -206,6 +206,8 @@ def roll_state(row):
     """"sold", "draft" (its receipt isn't submitted yet) or "in hand"."""
     if row["document_type"] == "Sales Invoice":
         return "sold"
+    if row["document_type"] == "Warehouse":   # roll count
+        return "in hand"
     return "in hand" if row["receipt_docstatus"] == 1 else "draft"
 
 
@@ -226,3 +228,25 @@ def pick_roll(hits, batch, item, related=()):
         if found:
             return (found[0], False) if len(found) == 1 else (None, True)
     return None, False
+
+
+# ── Roll-wise stock ───────────────────────────────────────────────────────
+
+def place_rolls(rolls, stock):
+    """Puts rolls in hand under the stock they belong to.
+    rolls: rows with batch + location (warehouse of their receipt / count);
+    stock: {batch: {warehouse: qty}}. -> ({(warehouse, batch): [rolls]}, [rolls
+    whose batch has no stock at all]). Moves between warehouses aren't recorded
+    by roll, so a roll whose location has no stock left of the batch goes to the
+    warehouse holding most of it."""
+    placed, gone = {}, []
+    for r in rolls:
+        here = stock.get(r["batch"]) or {}
+        if not here:
+            gone.append(r)
+            continue
+        wh = r.get("location")
+        if wh not in here:
+            wh = max(sorted(here), key=lambda w: here[w])
+        placed.setdefault((wh, r["batch"]), []).append(r)
+    return placed, gone

@@ -605,3 +605,11 @@ export const getSaleCustomer = (customer, gstin) => cs('get_customer', { custome
 export const getCustomerSaleRolls = (gstin, warehouse) => cs('get_rolls', { gstin, warehouse })
 export const resolveCustomerSaleRoll = (value, gstin, warehouse) => cs('resolve_roll', { value, gstin, warehouse })
 export const createCustomerInvoice = (payload) => cs('create_invoice', payload)
+
+// ── Roll Stock / Roll Count: pranera_roll/api/roll_stock.py ──────────────────
+const rs = (method, args) => call(`pranera_roll.api.roll_stock.${method}`, args).then(r => r.message)
+export const getRollStock = (gstin) => rs('get_stock', { gstin: gstin || undefined })
+export const getCountOptions = (gstin) => rs('get_count_options', { gstin: gstin || undefined })
+export const checkCountRoll = (value, gstin, warehouse) => rs('check_roll', { value, gstin, warehouse })
+export const saveRollCount = (payload) => rs('save_count', payload)
+export const undoRollCount = (packingList, gstin) => rs('undo_count', { packing_list: packingList, gstin })

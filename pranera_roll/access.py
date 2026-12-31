@@ -5,9 +5,10 @@ Who may use which part of the Roll App.
 
     Roll App User             pick orders, rolls, QI rolls, stock, verify, outward request
     GSTIN Transfer Sender     Sell to Own GSTIN, packing lists of those invoices
-    GSTIN Transfer Receiver   receiving those invoices (Purchase Receipt)
+    GSTIN Transfer Receiver   receiving those invoices (Purchase Receipt), roll count
     Roll App Customer Sales   Sell to Customer (invoice + packing lists)
     System Manager            everything
+    any but Roll App User     the state's roll-wise stock (read only)
 
 The app hides pages by get_access(); the methods behind them call require(), so
 a page hidden in the menu can't be used by calling its method either. These roles
@@ -40,11 +41,12 @@ def has_access(feature, user=None):
     return bool(roles & {FEATURE_ROLE[feature], FULL_ACCESS_ROLE})
 
 
-def require(feature):
-    if not has_access(feature):
+def require(*features):
+    """Any one of the features is enough."""
+    if not any(has_access(f) for f in features):
         frappe.throw(
             _("You need the role {0} for this. Ask your system administrator to add it to your user.")
-            .format(FEATURE_ROLE[feature]),
+            .format(_(" or ").join(FEATURE_ROLE[f] for f in features)),
             frappe.PermissionError,
         )
 

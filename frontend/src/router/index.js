@@ -37,6 +37,8 @@ const routes = [
   { path: '/roll-app/gstin-transfer', component: () => import('@/pages/gstin-transfer/GstinTransferPage.vue'), meta: { needs: GSTIN } },
   { path: '/roll-app/gstin-sell',     component: () => import('@/pages/gstin-transfer/GstinSellPage.vue'), meta: { needs: 'gstin_send' } },
   { path: '/roll-app/customer-sell',  component: () => import('@/pages/gstin-transfer/CustomerSellPage.vue'), meta: { needs: 'customer_sell' } },
+  { path: '/roll-app/roll-stock',     component: () => import('@/pages/roll-stock/RollStockPage.vue'), meta: { needs: [...GSTIN, 'customer_sell'] } },
+  { path: '/roll-app/roll-count',     component: () => import('@/pages/roll-stock/RollCountPage.vue'), meta: { needs: 'gstin_receive' } },
 
   // Opened from a row on My Pick Orders (not in the menu itself)
   { path: '/roll-app/roll-wise-pick-order-execution', component: () => import('@/pages/roll-wise-pick-order-execution/RollWisePickOrderExecutionPage.vue'), meta: { needs: 'floor' } },
