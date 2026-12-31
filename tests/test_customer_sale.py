@@ -147,9 +147,10 @@ class Doc(D):
         self.setdefault(k, []).append(D(v))
 
     def run_method(self, m):
-        self.sales_team = [1] if self.customer != "NO TEAM" else []
+        pass   # ERPNext's set_missing_values does not fill sales_team
 
     def insert(self):
+        assert self.sales_team, "MandatoryError: sales_team"
         self.name, self.total_taxes_and_charges = "MHGB26/00013", 1
         self.grand_total = sum(i.qty * (i.rate or 0) for i in self["items"])
 
@@ -166,7 +167,7 @@ def sale(app):
             "sez": D(name="sez", gst_state_number="27", gstin="27X", gst_category="SEZ")}
 
     def new_doc(dt):
-        app.doc = Doc(meta=D(has_field=lambda x: True))
+        app.doc = Doc(meta=D(has_field=lambda x: True, get_field=lambda x: D(reqd=1)))
         app.doc["items"] = []
         app.doc.__dict__["items"] = app.doc["items"]
         return app.doc
@@ -179,6 +180,9 @@ def sale(app):
     f.get_doc = lambda dt, n: Doc(name=n, disabled=0)
     f.get_meta = lambda dt: D(has_field=lambda x: True, get_field=lambda x: D(reqd=1))
     f.get_cached_value = lambda dt, n, fld: "Kgs"
+    f.get_cached_doc = lambda dt, n: D(sales_team=[] if n == "NO TEAM" else [
+        D(sales_person="Rahul", allocated_percentage=60, commission_rate="1"),
+        D(sales_person="Asha", allocated_percentage=40)])
     f.db = D(commit=lambda: app.events.append("commit"), sql=lambda *a, **k: app.events.append("lock"))
     cs._check_place = lambda g, w: "PSS"
     cs._addresses = lambda c: list(addr.values())
@@ -204,6 +208,8 @@ def test_invoice(sale):
     assert sale.doc.naming_series == "MHGB26/.#####" and sale.doc.taxes_and_charges == "IN STATE MH - PSS"
     assert sale.lists == [("Sales Invoice", "MHGB26/00013", "Outward", ["501", "502"])]
     assert r["no_rate"] == [] and r["rolls"] == 2
+    # the customer's whole sales team, as the invoice form would copy it
+    assert [(t.sales_person, t.allocated_percentage) for t in sale.doc.sales_team] == [("Rahul", 60), ("Asha", 40)]
     # locked before the packing lists are read
     assert sale.events == ["commit", "lock", "read"]
 
@@ -229,6 +235,24 @@ def test_refused(sale):
     with pytest.raises(Stop, match="You need the role"):
         sale.make()
     assert sale.lists == []
+
+
+def test_own_gstin_sale_copies_the_sales_team(sale):
+    """Tamil Nadu to Maharashtra (gstin_transfer.create_sales_invoice)."""
+    gt = sale.gt
+    sale.f.roles = ["GSTIN Transfer Sender"]
+    sale.f.db.update(get_value=lambda *a: MH)
+    gt._pick_list_rolls = lambda se: ({}, [])
+    gt._verify_rolls = lambda rolls, known=(): [row(sale, r.roll) for r in rolls]
+    gt._already_sent = lambda *a: {}
+    gt._last_sale = lambda *a: None
+    gt._company_address = lambda *a: "Tirupur"
+    r = gt.create_sales_invoice("33AAECP8397C1ZA", MH, "OUR SOLAPUR", "addr", WH,
+                                [{"roll": "501", "source": "QI", "item_code": ITEM, "batch": B1, "uom": "Kgs"}])
+    assert r["rolls"] == 1 and [t.sales_person for t in sale.doc.sales_team] == ["Rahul", "Asha"]
+    with pytest.raises(Stop, match="no sales person"):
+        gt.create_sales_invoice("33AAECP8397C1ZA", MH, "NO TEAM", "addr", WH,
+                                [{"roll": "501", "source": "QI", "item_code": ITEM, "batch": B1, "uom": "Kgs"}])
 
 
 def test_no_rate_is_reported(sale):

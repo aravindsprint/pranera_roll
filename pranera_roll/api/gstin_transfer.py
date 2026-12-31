@@ -793,11 +793,26 @@ def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, wareh
         doc.append("items", line)
     doc.set("taxes", _template_rows("Sales Taxes and Charges Template", doc.taxes_and_charges))
     doc.run_method("set_missing_values")
+    _fill_sales_team(doc)
     doc.insert()
     _make_packing_lists(SI, doc.name, "Outward", rolls)
     return {"name": doc.name, "rolls": len(rolls), "grand_total": doc.grand_total,
             "no_rate": [d.item_code for d in doc.items if not flt(d.rate)],
             "no_tax": not flt(doc.total_taxes_and_charges)}
+
+
+def _fill_sales_team(doc):
+    """The customer's sales team. Only the invoice form copies it (in the
+    browser); set_missing_values doesn't, and this site requires it."""
+    field = doc.meta.get_field("sales_team")
+    if not field or doc.get("sales_team"):
+        return
+    for r in frappe.get_cached_doc("Customer", doc.customer).get("sales_team") or []:
+        doc.append("sales_team", {"sales_person": r.sales_person, "allocated_percentage": r.allocated_percentage,
+                                  "commission_rate": r.commission_rate})
+    if field.reqd and not doc.get("sales_team"):
+        frappe.throw(_("Customer {0} has no sales person. Add one to its Sales Team in ERPNext first.").format(
+            doc.customer))
 
 
 def _batch_lines(rolls, warehouse):
