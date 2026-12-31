@@ -1,0 +1,267 @@
+"""
+Sell to Customer (api/customer_sale.py) with a stand-in for Frappe.
+Run without a site:  python -m pytest tests/test_customer_sale.py
+"""
+import importlib
+import pathlib
+import sys
+import types
+
+import pytest
+
+ROOT = str(pathlib.Path(__file__).resolve().parents[1])
+MH, WH = "27AAECP8397C1Z3", "SOLAPUR READY FOR DISPATCH - PSS"
+ITEM, B1, B2, OLD = "SKF11355WOC/WHITE", "26PT1/A-WOC", "26PT1/B-WOC", "25PT9/Z-WOC"
+
+
+class D(dict):
+    __getattr__ = dict.get
+    __setattr__ = dict.__setitem__
+
+    def update(self, *a, **k):
+        super().update(*a, **k)
+        return self
+
+
+class Stop(Exception):
+    pass
+
+
+def flt(v, p=None):
+    v = float(v or 0)
+    return round(v, p) if p is not None else v
+
+
+@pytest.fixture
+def app(monkeypatch):
+    def throw(msg, exc=None, **k):
+        raise Stop(msg)
+
+    f = types.ModuleType("frappe")
+    f._dict, f._, f.throw = D, (lambda s: s), throw
+    f.PermissionError = PermissionError
+    f.whitelist = lambda *a, **k: (lambda fn: fn)
+    f.parse_json = lambda x: x
+    f.has_permission = lambda *a, **k: True
+    f.roles = ["Roll App Customer Sales"]
+    f.get_roles = lambda u=None: f.roles
+    f.session = D(user="x")
+    f.messages = []
+    f.msgprint = lambda m, **k: f.messages.append(m)
+    u = types.ModuleType("frappe.utils")
+    u.cint, u.flt = (lambda v: int(float(v or 0))), flt
+    u.getdate, u.nowdate = (lambda d=None: d), (lambda: "2026-12-31")
+    f.utils = u
+    pick = types.ModuleType("pranera_roll.api.pick_order")
+    pick._repack_related_batches = lambda b: {b, OLD} if b == "25PT9/Z" else {b}
+    out = types.ModuleType("pranera_roll.api.outward_request")
+    out._batch_balances = lambda bs, from_building=None: [
+        D(batch=b, warehouse=WH, qty=q) for b, q in f.stock.items() if b in bs]
+    for name in [m for m in sys.modules if m.split(".")[0] in ("frappe", "pranera_roll")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(ROOT)
+    for name, mod in {"frappe": f, "frappe.utils": u}.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    cs = importlib.import_module("pranera_roll.api.customer_sale")
+    for name, mod in {"pranera_roll.api.pick_order": pick, "pranera_roll.api.outward_request": out}.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    f.stock = {B1: 100.0, OLD: 60.0}
+    yield types.SimpleNamespace(f=f, cs=cs, gt=cs.gt)
+    for name in [m for m in sys.modules if m.split(".")[0] in ("frappe", "pranera_roll")]:
+        sys.modules.pop(name, None)
+
+
+def row(app, roll, batch=B1, dt="Purchase Receipt", name="IRECTM26/169", ds=1, w=25.0):
+    return app.gt._as_roll(D(document_type=dt, document_name=name, receipt_docstatus=ds if dt[0] == "P" else None,
+                             roll_record="", qi_roll_no=roll, qi_report="QI1", item_code=ITEM, batch=batch,
+                             uom="Kgs", roll_weight=w, total_qty=0))
+
+
+def place(app, rows):
+    return app.cs.rules.roll_positions(rows)
+
+
+def find(app, value, rows):
+    return app.cs._find(value, place(app, rows), WH)
+
+
+def test_received_roll_can_be_sold(app):
+    roll, unlisted = find(app, f"{ITEM}#{B1}#1#501", [row(app, "501")])
+    assert (roll.roll, roll.qty, unlisted) == ("501", 25.0, False)
+    assert find(app, "501", [row(app, "501")])[0].batch == B1
+
+
+def test_not_sellable(app):
+    sold = [row(app, "501"), row(app, "501", dt="Sales Invoice", name="MHGB26/00013")]
+    with pytest.raises(Stop, match="already on invoice MHGB26/00013"):
+        find(app, "501", sold)
+    with pytest.raises(Stop, match="not submitted yet"):
+        find(app, "501", [row(app, "501", ds=0)])
+    with pytest.raises(Stop, match="no stock of batch"):
+        find(app, "601", [row(app, "601", batch=B2)])
+    with pytest.raises(Stop, match="more than one batch"):
+        find(app, "501", [row(app, "501"), row(app, "501", batch=B2)])
+
+
+def test_sold_and_received_back(app):
+    rows = [row(app, "501"), row(app, "501", dt="Sales Invoice", name="MHPT26/1"), row(app, "501", name="IRECTM26/170")]
+    assert find(app, "501", rows)[0].document_name == "IRECTM26/170"
+
+
+def qi(app, batch):
+    app.gt._resolve_roll = lambda v, *a: {"key": "", "roll": v.split("#")[-1], "source": "QI", "qi_report": "Q", "item_code": ITEM,
+                                          "batch": batch, "uom": "Kgs", "qty": 20.0, "roll_weight": 20.0, "total_qty": 0}
+
+
+def test_roll_received_before_lists(app):
+    qi(app, OLD)
+    roll, unlisted = find(app, f"{ITEM}#{OLD}#1#77", [])
+    assert unlisted and roll.batch == OLD and roll.qty == 20.0
+    # its batch has a receipt list and this roll is not on it
+    with pytest.raises(Stop, match="not on any receipt"):
+        find(app, f"{ITEM}#{OLD}#1#77", [row(app, "78", batch=OLD)])
+    # batch never came here
+    qi(app, "26PT5/TN")
+    with pytest.raises(Stop, match="never received"):
+        find(app, f"{ITEM}#26PT5/TN#1#77", [])
+    # already sold through the app
+    qi(app, OLD)
+    with pytest.raises(Stop, match="already on invoice"):
+        find(app, f"{ITEM}#{OLD}#1#77", [row(app, "77", batch=OLD, dt="Sales Invoice", name="MHGB26/9")])
+
+
+def test_old_roll_of_a_repacked_batch(app):
+    qi(app, "25PT9/Z")
+    app.f.db = D(get_value=lambda *a: "NEW-ITEM")
+    roll, unlisted = find(app, f"{ITEM}#25PT9/Z#1#77", [])
+    assert unlisted and (roll.batch, roll.item_code) == (OLD, "NEW-ITEM")
+
+
+# ── the invoice ───────────────────────────────────────────────────────────
+
+class Doc(D):
+    def set(self, k, v):
+        self[k] = v
+
+    def append(self, k, v):
+        self.setdefault(k, []).append(D(v))
+
+    def run_method(self, m):
+        self.sales_team = [1] if self.customer != "NO TEAM" else []
+
+    def insert(self):
+        self.name, self.total_taxes_and_charges = "MHGB26/00013", 1
+        self.grand_total = sum(i.qty * (i.rate or 0) for i in self["items"])
+
+    def check_permission(self, p):
+        pass
+
+
+@pytest.fixture
+def sale(app):
+    f, cs, gt = app.f, app.cs, app.gt
+    app.rows, app.lists, app.events = [row(app, "501"), row(app, "502")], [], []
+    addr = {"in": D(name="in", gst_state_number="27", gstin="27X", gst_category="Registered Regular"),
+            "out": D(name="out", gst_state_number="33", gstin="33X", gst_category="Registered Regular"),
+            "sez": D(name="sez", gst_state_number="27", gstin="27X", gst_category="SEZ")}
+
+    def new_doc(dt):
+        app.doc = Doc(meta=D(has_field=lambda x: True))
+        app.doc["items"] = []
+        app.doc.__dict__["items"] = app.doc["items"]
+        return app.doc
+
+    def positions(g):
+        app.events.append("read")
+        return place(app, app.rows)
+
+    f.new_doc = new_doc
+    f.get_doc = lambda dt, n: Doc(name=n, disabled=0)
+    f.get_meta = lambda dt: D(has_field=lambda x: True, get_field=lambda x: D(reqd=1))
+    f.get_cached_value = lambda dt, n, fld: "Kgs"
+    f.db = D(commit=lambda: app.events.append("commit"), sql=lambda *a, **k: app.events.append("lock"))
+    cs._check_place = lambda g, w: "PSS"
+    cs._addresses = lambda c: list(addr.values())
+    cs._last_sale = lambda g, c=None: D(company_address="Solapur", selling_price_list="Fabric Sholapur Price List")
+    cs._positions = positions
+    gt._series = lambda dt, prefix, route: prefix + "26/.#####"
+    gt._tax_template = lambda dt, g, c, kind="OUT": f"{kind} STATE MH - PSS"
+    gt._template_rows = lambda dt, n: []
+    gt._make_packing_lists = lambda dt, n, t, r: app.lists.append((dt, n, t, [x.roll for x in r]))
+
+    def make(rolls=("501", "502"), address="in", customer="KAMUN GARMENT", **k):
+        return cs.create_invoice(MH, WH, customer, address, [
+            {"roll": r, "source": "QI", "item_code": ITEM, "batch": B1, "uom": "Kgs", "roll_weight": 9999} for r in rolls], **k)
+    app.make = make
+    return app
+
+
+def test_invoice(sale):
+    r = sale.make(rates={f"{ITEM}|{B1}": 385}, purchase_by="A", purchaser_mobile_no="9", sales_type="Counter")
+    line = sale.doc["items"][0]
+    # weight is the receipt's, not what the page sent
+    assert (line.qty, line.rate, line.batch_no, line.warehouse, line.no_of_rolls) == (50.0, 385.0, B1, WH, 2)
+    assert sale.doc.naming_series == "MHGB26/.#####" and sale.doc.taxes_and_charges == "IN STATE MH - PSS"
+    assert sale.lists == [("Sales Invoice", "MHGB26/00013", "Outward", ["501", "502"])]
+    assert r["no_rate"] == [] and r["rolls"] == 2
+    # locked before the packing lists are read
+    assert sale.events == ["commit", "lock", "read"]
+
+
+def test_tax_by_state(sale):
+    sale.make(address="out")
+    assert sale.doc.taxes_and_charges == "OUT STATE MH - PSS"
+    sale.make(address="sez")
+    assert sale.doc.taxes_and_charges == "OUT STATE MH - PSS"
+
+
+def test_refused(sale):
+    with pytest.raises(Stop, match="address of"):
+        sale.make(address="someone else's")
+    with pytest.raises(Stop, match="no sales person"):
+        sale.make(customer="NO TEAM")
+    with pytest.raises(Stop, match="can't be negative"):
+        sale.make(rates={f"{ITEM}|{B1}": -1})
+    sale.f.stock[B1] = 40.0
+    with pytest.raises(Stop, match="has only 40"):
+        sale.make()
+    sale.f.roles = ["GSTIN Transfer Sender", "GSTIN Transfer Receiver", "Roll App User"]
+    with pytest.raises(Stop, match="You need the role"):
+        sale.make()
+    assert sale.lists == []
+
+
+def test_no_rate_is_reported(sale):
+    assert sale.make()["no_rate"] == [ITEM]
+
+
+# ── cancel and amend ──────────────────────────────────────────────────────
+
+def test_amend_links_the_rolls_again(sale):
+    ev = importlib.import_module("pranera_roll.gstin_transfer_events")
+    old = [row(sale, "501"), row(sale, "502"), row(sale, "601", batch=B2)]
+    sale.gt._packing_rows = lambda docs, docstatus=1: old if docstatus == 2 else []
+    sale.gt._already_sent = lambda rolls, g, inv: {old[1].key: "MHGB26/00020"}
+    doc = D(doctype="Sales Invoice", name="MHGB26/00013-1", amended_from="MHGB26/00013", company_gstin=MH,
+            billing_address_gstin="27BJJPK7888P1ZZ")
+    doc.__dict__["items"] = [D(item_code=ITEM, batch_no=B1, stock_qty=50.0)]
+    ev.relink_amended_sale(doc)
+    assert sale.lists == [("Sales Invoice", "MHGB26/00013-1", "Outward", ["501"])]
+    assert len(sale.f.messages) == 1
+    # own-GSTIN transfers keep their own flow; new invoices are left alone
+    sale.lists.clear()
+    doc.billing_address_gstin = "33AAECP8397C1ZA"
+    ev.relink_amended_sale(doc)
+    ev.relink_amended_sale(D(doctype="Sales Invoice", name="X"))
+    assert sale.lists == []
+
+
+def test_cancel_cancels_the_lists(sale):
+    ev = importlib.import_module("pranera_roll.gstin_transfer_events")
+    done = []
+    sale.f.get_all = lambda dt, filters=None, pluck=None: ["RPL/1"]
+    sale.f.get_doc = lambda dt, n: types.SimpleNamespace(flags=D(), cancel=lambda: done.append(n))
+    ev.cancel_packing_lists(D(doctype="Sales Invoice", name="MHGB26/1", company_gstin=MH, billing_address_gstin=None))
+    assert done == ["RPL/1"]
+    ev.cancel_packing_lists(D(doctype="Purchase Receipt", name="PREC26/1"))
+    assert done == ["RPL/1"]

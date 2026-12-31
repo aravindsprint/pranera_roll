@@ -30,6 +30,9 @@ STATES = {
 # Sales Invoice series per (from state, to state), as used on erp.pranera.in
 SALES_SERIES = {("33", "27"): "PTMH", ("33", "24"): "PTST", ("24", "33"): "STPT", ("27", "33"): "MHPT"}
 
+# Invoice series for sales to customers, per state we sell from
+CUSTOMER_SERIES = {"27": "MHGB"}
+
 
 def flt(v):
     try:
@@ -174,3 +177,52 @@ def receipt_qty(balance, open_rolls_qty, received_qty, all_received):
 
 def over_packed(invoiced, packed):
     return flt(packed) > flt(invoiced) * (1 + OVER_PACK_PCT) + QTY_EPSILON
+
+
+# ── Sale to a customer ────────────────────────────────────────────────────
+
+def customer_series_prefix(from_gstin):
+    return CUSTOMER_SERIES.get((from_gstin or "")[:2])
+
+
+def tax_kind(from_gstin, place_state, gst_category=""):
+    """"IN" (CGST + SGST) or "OUT" (IGST). place_state: GST state code of the
+    billing address. SEZ and overseas are always inter-state."""
+    if gst_category in ("SEZ", "Overseas"):
+        return "OUT"
+    return "IN" if (from_gstin or "")[:2] == str(place_state or "").strip().zfill(2) else "OUT"
+
+
+def roll_positions(rows):
+    """{roll key: last row} from one GSTIN's packing-list rows, oldest first.
+    The last list a roll is on says where it stands."""
+    out = {}
+    for r in rows:
+        out[r["key"]] = r
+    return out
+
+
+def roll_state(row):
+    """"sold", "draft" (its receipt isn't submitted yet) or "in hand"."""
+    if row["document_type"] == "Sales Invoice":
+        return "sold"
+    return "in hand" if row["receipt_docstatus"] == 1 else "draft"
+
+
+def pick_roll(hits, batch, item, related=()):
+    """Which of `hits` (rows with the scanned number) the sticker means.
+    -> (row or None, ambiguous). Roll numbers repeat across QI reports, so a
+    sticker's batch must match, or be linked to it by a repack (`related`).
+    A Roll record's sticker can carry a work order instead of the batch; its
+    number is unique, so the item is enough."""
+    if not hits:
+        return None, False
+    if not batch:
+        return (hits[0], False) if len(hits) == 1 else (None, True)
+    for test in (lambda r: r["batch"] == batch,
+                 lambda r: r["batch"] in related,
+                 lambda r: r["source"] == "Roll" and item and r["item_code"] == item):
+        found = [r for r in hits if test(r)]
+        if found:
+            return (found[0], False) if len(found) == 1 else (None, True)
+    return None, False

@@ -6,6 +6,7 @@ Who may use which part of the Roll App.
     Roll App User             pick orders, rolls, QI rolls, stock, verify, outward request
     GSTIN Transfer Sender     Sell to Own GSTIN, packing lists of those invoices
     GSTIN Transfer Receiver   receiving those invoices (Purchase Receipt)
+    Roll App Customer Sales   Sell to Customer (invoice + packing lists)
     System Manager            everything
 
 The app hides pages by get_access(); the methods behind them call require(), so
@@ -24,11 +25,12 @@ methods keep their own permission rules.
 import frappe
 from frappe import _
 
-FLOOR, SEND, RECEIVE = "floor", "gstin_send", "gstin_receive"
+FLOOR, SEND, RECEIVE, CUSTOMER = "floor", "gstin_send", "gstin_receive", "customer_sell"
 FEATURE_ROLE = {
     FLOOR: "Roll App User",
     SEND: "GSTIN Transfer Sender",
     RECEIVE: "GSTIN Transfer Receiver",
+    CUSTOMER: "Roll App Customer Sales",
 }
 FULL_ACCESS_ROLE = "System Manager"
 

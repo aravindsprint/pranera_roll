@@ -67,8 +67,10 @@ doc_events = {
         "on_trash": "pranera_roll.outward_request_events.on_trash_outward_request",
     },
     # GSTIN Transfer: packing lists are cancelled with their invoice / receipt.
-    # Does nothing on documents that aren't between our own GSTINs.
+    # The same for sales to customers made in the app; an amended one gets its
+    # roll lists back. Returns at once on documents without packing lists.
     "Sales Invoice": {
+        "after_insert": "pranera_roll.gstin_transfer_events.relink_amended_sale",
         "on_cancel": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
         "on_trash": "pranera_roll.gstin_transfer_events.cancel_packing_lists",
     },
@@ -86,5 +88,6 @@ fixtures = [
         "Roll Picker",
         # Parts of the app, see access.py
         "Roll App User", "GSTIN Transfer Sender", "GSTIN Transfer Receiver",
+        "Roll App Customer Sales",
     ]]]},
 ]

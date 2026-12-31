@@ -111,12 +111,13 @@ def receiving_warehouses(to_gstin, company):
     return out
 
 
-def _tax_template(doctype, gstin, company):
-    """"OUT STATE MH - PSS" - inter-state (IGST) template of a state."""
+def _tax_template(doctype, gstin, company, kind="OUT"):
+    """"OUT STATE MH - PSS" - inter-state (IGST) template of a state;
+    kind "IN" for the CGST + SGST one."""
     abbr = frappe.get_cached_value("Company", company, "abbr")
-    name = f"OUT STATE {rules.state_short(gstin)} - {abbr}"
+    name = f"{kind} STATE {rules.state_short(gstin)} - {abbr}"
     if not frappe.db.exists(doctype, {"name": name, "company": company, "disabled": 0}):
-        frappe.throw(_("{0} {1} not found. It is needed for IGST on this transfer.").format(_(doctype), name))
+        frappe.throw(_("{0} {1} not found. It is needed for GST on this document.").format(_(doctype), name))
     return name
 
 
@@ -470,6 +471,10 @@ def resolve_roll(value, batches=None, from_gstin=None, invoice=None):
     """A scanned sticker / typed roll number on the sending side -> the roll.
     batches (optional): the batches it may belong to."""
     require(SEND)
+    return _resolve_roll(value, batches, from_gstin, invoice)
+
+
+def _resolve_roll(value, batches=None, from_gstin=None, invoice=None):
     from pranera_roll.api.pick_order import _get_qi_roll
 
     _check_read()
@@ -532,7 +537,7 @@ def _verify_rolls(rolls, known=()):
     """Replaces each roll with the server's own record of it."""
     known = {r.key: r for r in known}
     return [known.get(r.key) or _as_roll(_from_payload(
-        resolve_roll(f"{r.item_code}#{r.batch}#{r.roll}", batches=[r.batch]))) for r in rolls]
+        _resolve_roll(f"{r.item_code}#{r.batch}#{r.roll}", batches=[r.batch]))) for r in rolls]
 
 
 def _from_payload(p):
@@ -742,8 +747,6 @@ def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, wareh
                          shipping_address=None, stock_entry=None, purchase_by=None, purchaser_mobile_no=None):
     """Draft Sales Invoice, one row per batch, plus its packing lists."""
     require(SEND)
-    from pranera_roll.api.outward_request import _batch_balances
-
     frappe.has_permission(SI, "create", throw=True)
     if not rules.is_own_transfer(from_gstin, to_gstin):
         frappe.throw(_("Pick two different GSTINs of our own company"))
@@ -767,12 +770,7 @@ def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, wareh
     last = _last_sale(from_gstin, to_gstin, customer) or _last_sale(from_gstin, to_gstin) or frappe._dict()
     company_address = last.get("company_address") or _company_address(from_gstin, company)
 
-    totals = {}
-    for r in rolls:
-        t = totals.setdefault((r.item_code, r.batch), frappe._dict(qty=0.0, rolls=0, uoms=set()))
-        t.qty, t.rolls = round(t.qty + r.qty, 3), t.rolls + 1
-        t.uoms.add("Pcs" if _is_pcs(r.uom) else "Kgs")
-    stock = {b.batch: b.qty for b in _batch_balances([k[1] for k in totals]) if b.warehouse == warehouse}
+    lines = _batch_lines(rolls, warehouse)
 
     doc = frappe.new_doc(SI)
     meta = doc.meta
@@ -788,26 +786,11 @@ def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, wareh
         doc.selling_price_list = last.selling_price_list
     for f, v in {"sales_type": "Internal", "stock_entry": stock_entry, "purchase_by": purchase_by,
                  "purchaser_mobile_no": purchaser_mobile_no, "no_of_boxes_or_rolls": str(len(rolls)),
-                 "total_quantity": sum(t.qty for t in totals.values())}.items():
+                 "total_quantity": sum(l["qty"] for l in lines)}.items():
         if v and meta.has_field(f):
             doc.set(f, v)
-    for (item_code, batch), t in totals.items():
-        item = frappe.get_cached_doc("Item", item_code)
-        want = "Pcs" if _is_pcs(item.stock_uom) else "Kgs"
-        if t.uoms != {want}:
-            frappe.throw(_("{0} is kept in {1}, but its rolls are in {2}").format(
-                item_code, item.stock_uom, ", ".join(sorted(t.uoms))))
-        available = flt(stock.get(batch))
-        if t.qty > available + rules.QTY_EPSILON:
-            frappe.throw(_("Batch {0}: rolls total {1} {2}, but {3} has only {4}").format(
-                batch, t.qty, item.stock_uom, warehouse, available))
-        row = {
-            "item_code": item_code, "qty": t.qty, "uom": item.stock_uom, "stock_uom": item.stock_uom,
-            "conversion_factor": 1, "warehouse": warehouse, "batch_no": batch, "use_serial_batch_fields": 1,
-        }
-        if frappe.get_meta("Sales Invoice Item").has_field("no_of_rolls"):
-            row["no_of_rolls"] = t.rolls
-        doc.append("items", row)
+    for line in lines:
+        doc.append("items", line)
     doc.set("taxes", _template_rows("Sales Taxes and Charges Template", doc.taxes_and_charges))
     doc.run_method("set_missing_values")
     doc.insert()
@@ -815,6 +798,37 @@ def create_sales_invoice(from_gstin, to_gstin, customer, customer_address, wareh
     return {"name": doc.name, "rolls": len(rolls), "grand_total": doc.grand_total,
             "no_rate": [d.item_code for d in doc.items if not flt(d.rate)],
             "no_tax": not flt(doc.total_taxes_and_charges)}
+
+
+def _batch_lines(rolls, warehouse):
+    """Invoice rows, one per batch. Stops if the warehouse has less than the rolls weigh."""
+    from pranera_roll.api.outward_request import _batch_balances
+
+    totals = {}
+    for r in rolls:
+        t = totals.setdefault((r.item_code, r.batch), frappe._dict(qty=0.0, rolls=0, uoms=set()))
+        t.qty, t.rolls = round(t.qty + r.qty, 3), t.rolls + 1
+        t.uoms.add("Pcs" if _is_pcs(r.uom) else "Kgs")
+    stock = {b.batch: b.qty for b in _batch_balances([k[1] for k in totals]) if b.warehouse == warehouse}
+    count_rolls = frappe.get_meta("Sales Invoice Item").has_field("no_of_rolls")
+    lines = []
+    for (item_code, batch), t in totals.items():
+        uom = frappe.get_cached_value("Item", item_code, "stock_uom")
+        if t.uoms != {"Pcs" if _is_pcs(uom) else "Kgs"}:
+            frappe.throw(_("{0} is kept in {1}, but its rolls are in {2}").format(
+                item_code, uom, ", ".join(sorted(t.uoms))))
+        available = flt(stock.get(batch))
+        if t.qty > available + rules.QTY_EPSILON:
+            frappe.throw(_("Batch {0}: rolls total {1} {2}, but {3} has only {4}").format(
+                batch, t.qty, uom, warehouse, available))
+        line = {
+            "item_code": item_code, "qty": t.qty, "uom": uom, "stock_uom": uom,
+            "conversion_factor": 1, "warehouse": warehouse, "batch_no": batch, "use_serial_batch_fields": 1,
+        }
+        if count_rolls:
+            line["no_of_rolls"] = t.rolls
+        lines.append(line)
+    return lines
 
 
 def _template_rows(doctype, name):
