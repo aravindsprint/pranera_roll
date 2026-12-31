@@ -83,13 +83,27 @@ Draft invoice from Maharashtra to a customer, one row and one Roll Packing List 
 * A credit note does not put rolls back in hand.
 * Deploying needs `migrate` (it creates the role).
 
+## Maharashtra Roll Stock and Roll Count
+
+`api/roll_stock.py`. Stock is open (read only) to anyone with a GSTIN Transfer or Customer Sales role.
+
+* Quantities are the Stock Ledger's. Rolls under them are the ones in hand by their packing lists; "not matched" is the
+  difference: fabric not counted yet, or sold / moved in ERPNext without a roll list.
+* **Roll Count** records rolls received before receipts had roll lists: one submitted Roll Packing List per batch,
+  `Inward`, linked to the Warehouse. It never changes stock quantities. A batch's rolls can't exceed its stock there by
+  more than 5%.
+* Once a batch is counted, its rolls that were not counted can't be sold.
+* A saved batch can be undone until one of its rolls is sold.
+* Moves between Solapur warehouses are not recorded by roll. A roll is shown in the warehouse of its receipt or count,
+  or, if that has none of the batch left, in the one holding most of it.
+
 ## Roles
 
 | Role | Opens |
 |---|---|
 | Roll App User | All floor pages (pick orders, rolls, QI rolls, stock, verify, outward request) |
 | GSTIN Transfer Sender | GSTIN Transfer, Sell to Own GSTIN, packing lists |
-| GSTIN Transfer Receiver | GSTIN Transfer: receive only |
+| GSTIN Transfer Receiver | GSTIN Transfer: receive only; Roll Count |
 | Roll App Customer Sales | Sell to Customer |
 | System Manager | Everything |
 

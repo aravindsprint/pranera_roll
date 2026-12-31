@@ -118,7 +118,7 @@ def test_roll_received_before_lists(app):
     roll, unlisted = find(app, f"{ITEM}#{OLD}#1#77", [])
     assert unlisted and roll.batch == OLD and roll.qty == 20.0
     # its batch has a receipt list and this roll is not on it
-    with pytest.raises(Stop, match="not on any receipt"):
+    with pytest.raises(Stop, match="not on any receipt or roll count"):
         find(app, f"{ITEM}#{OLD}#1#77", [row(app, "78", batch=OLD)])
     # batch never came here
     qi(app, "26PT5/TN")
@@ -265,3 +265,102 @@ def test_cancel_cancels_the_lists(sale):
     assert done == ["RPL/1"]
     ev.cancel_packing_lists(D(doctype="Purchase Receipt", name="PREC26/1"))
     assert done == ["RPL/1"]
+
+
+# ── roll stock and roll count (api/roll_stock.py) ─────────────────────────
+
+def counted(app, roll, batch=OLD, wh=WH, w=20.0):
+    r = row(app, roll, batch=batch, dt="Warehouse", name=wh, w=w)
+    r.location, r.packing_list = wh, "RPL/9"
+    return r
+
+
+@pytest.fixture
+def count(sale):
+    sale.f.roles = ["GSTIN Transfer Receiver"]
+    sale.rs = importlib.import_module("pranera_roll.api.roll_stock")
+    sale.rows = []
+    qi(sale, OLD)
+    sale.save = lambda *rolls: sale.rs.save_count(MH, WH, [
+        {"roll": r, "source": "QI", "item_code": ITEM, "batch": OLD, "uom": "Kgs", "roll_weight": 1} for r in rolls])
+    return sale
+
+
+def test_counted_roll_can_be_sold_others_not(app):
+    qi(app, OLD)
+    roll, unlisted = find(app, f"{ITEM}#{OLD}#1#77", [counted(app, "77")])
+    assert roll.roll == "77" and not unlisted
+    with pytest.raises(Stop, match="not on any receipt or roll count"):
+        find(app, f"{ITEM}#{OLD}#1#78", [counted(app, "77")])
+
+
+def test_save_count(count):
+    assert count.save("77", "78")["rolls"] == 2
+    assert count.lists == [("Warehouse", WH, "Inward", ["77", "78"])]
+    assert count.events[:3] == ["commit", "lock", "read"]
+
+
+def test_count_refused(count):
+    count.rows = [counted(count, "77")]
+    with pytest.raises(Stop, match="already counted"):
+        count.save("77")
+    count.rows = [row(count, "77", batch=OLD)]
+    with pytest.raises(Stop, match="needs no counting"):
+        count.save("77")
+    count.rows = [row(count, "77", batch=OLD, ds=0)]
+    with pytest.raises(Stop, match="Submit that receipt"):
+        count.save("77")
+    count.rows = [row(count, "77", batch=OLD, dt="Sales Invoice", name="MHGB26/9")]
+    with pytest.raises(Stop, match="is on invoice MHGB26/9"):
+        count.save("77")
+    count.f.roles = ["Roll App Customer Sales"]
+    with pytest.raises(Stop, match="You need the role"):
+        count.save("77")
+    assert count.lists == []
+
+
+def test_count_stops_at_the_stock(count):
+    # 60 in stock, 40 counted before: one more roll of 20 fits, two don't
+    count.rows = [counted(count, "1"), counted(count, "2")]
+    count.save("77")
+    with pytest.raises(Stop, match="add up to 80.*only 60"):
+        count.save("77", "78")
+    # rolls counted in another warehouse don't use up this one's stock
+    count.rows = [counted(count, "1", wh="OTHER"), counted(count, "2", wh="OTHER")]
+    count.save("77", "78", "79")
+
+
+def test_get_stock(count):
+    count.f.db.update(sql=lambda *a, **k: [
+        D(warehouse=WH, item_code=ITEM, batch=OLD, qty=60.0), D(warehouse="OTHER", item_code=ITEM, batch=OLD, qty=10.0),
+        D(warehouse=WH, item_code="SWATCH", batch="", qty=50.0)])
+    count.cs._sellers = lambda: [MH]
+    count.cs._warehouses = lambda g: [D(name=WH), D(name="OTHER")]
+    count.f.get_all = lambda *a, **k: [D(name=ITEM, item_name="White", stock_uom="Kgs")]
+    count.rows = [counted(count, "77"), counted(count, "78", wh="EMPTY NOW"), counted(count, "9", batch="SOLD OUT"),
+                  counted(count, "80"), row(count, "80", batch=OLD, dt="Sales Invoice", name="MHGB26/9")]
+    d = count.rs.get_stock()
+    main = next(r for r in d["rows"] if r["warehouse"] == WH)
+    assert [r["roll"] for r in main["rolls"]] == ["77", "78"]   # sold 80 is out; 78 follows the stock
+    assert (main["qty"], main["roll_qty"], main["unmatched"]) == (60.0, 40.0, 20.0)
+    assert [r["roll"] for r in d["gone"]] == ["9"] and d["loose"][0]["item_code"] == "SWATCH"
+    assert d["can_count"]
+    count.f.roles = ["Roll App User"]
+    with pytest.raises(Stop, match="GSTIN Transfer Sender or GSTIN Transfer Receiver or Roll App Customer Sales"):
+        count.rs.get_stock()
+
+
+def test_undo_count(count):
+    done = []
+    doc = D(document_type="Warehouse", document_name=WH, docstatus=1, roll_packing_list_item=[D(batch=OLD)], flags=D(),
+            cancel=lambda: done.append(1))
+    count.f.get_doc = lambda dt, n: doc
+    mine = counted(count, "77")
+    count.gt._packing_rows = lambda docs, docstatus=1: [mine]
+    sold = row(count, "77", batch=OLD, dt="Sales Invoice", name="MHGB26/9")
+    count.rows = [mine, sold]
+    with pytest.raises(Stop, match="sold since: 77"):
+        count.rs.undo_count("RPL/9", MH)
+    count.rows = [mine]
+    count.rs.undo_count("RPL/9", MH)
+    assert done == [1]

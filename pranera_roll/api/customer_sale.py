@@ -9,10 +9,11 @@ and e-way bill stay in ERPNext.
 
 Which rolls can be sold, going by the last packing list a roll is on:
   * on a submitted receipt of this GSTIN    yes
+  * on a roll count of its warehouses (api/roll_stock.py)    yes
   * on a draft receipt / already on an invoice    no
   * on no list: only when its whole batch has none, i.e. it was received before
-    receipts had roll lists. It is then taken from its QI report / Roll record
-    and marked `unlisted`. Earlier sales of such a batch are not on any list
+    receipts had roll lists, and wasn't counted yet. It is then taken from its
+    QI report / Roll record and marked `unlisted`. Earlier sales of such a batch are not on any list
     either, so only the batch's stock limits it.
 Always: the warehouse must hold the batch, and enough of it.
 """
@@ -40,23 +41,23 @@ def _check_place(gstin, warehouse):
     """The company, once the warehouse is known to belong to this GSTIN."""
     if gstin not in _sellers():
         frappe.throw(_("Sales to customers from GSTIN {0} are not set up in the app").format(gstin))
-    company = frappe.db.get_value("Warehouse", warehouse, "company")
-    if not company or warehouse not in {w["name"] for w in gt.receiving_warehouses(gstin, company)}:
+    if warehouse not in {w["name"] for w in _warehouses(gstin)}:
         frappe.throw(_("{0} is not a {1} warehouse").format(warehouse, rules.state_name(gstin)))
-    return company
+    return frappe.db.get_value("Warehouse", warehouse, "company")
+
+
+def _warehouses(gstin):
+    companies = frappe.db.sql_list(
+        """SELECT DISTINCT dl.link_name FROM `tabDynamic Link` dl JOIN `tabAddress` a ON a.name = dl.parent
+        WHERE dl.parenttype = 'Address' AND dl.link_doctype = 'Company' AND a.gstin = %s
+          AND a.is_your_company_address = 1 AND a.disabled = 0""", gstin)
+    return [w for c in companies for w in gt.receiving_warehouses(gstin, c)]
 
 
 @frappe.whitelist()
 def get_options():
     _check()
-    out = []
-    for g in _sellers():
-        companies = frappe.db.sql_list(
-            """SELECT DISTINCT dl.link_name FROM `tabDynamic Link` dl JOIN `tabAddress` a ON a.name = dl.parent
-            WHERE dl.parenttype = 'Address' AND dl.link_doctype = 'Company' AND a.gstin = %s
-              AND a.is_your_company_address = 1 AND a.disabled = 0""", g)
-        out.append({**gt._gstin_info(g),
-                    "warehouses": [w for c in companies for w in gt.receiving_warehouses(g, c)]})
+    out = [{**gt._gstin_info(g), "warehouses": _warehouses(g)} for g in _sellers()]
     field = frappe.get_meta(SI).get_field("sales_type")
     return {
         "sellers": out,
@@ -128,21 +129,27 @@ def _needs_sales_team():
 # ── Rolls ─────────────────────────────────────────────────────────────────
 
 def _positions(gstin):
-    """Every roll on a packing list of this GSTIN's receipts and invoices, with
-    the last list it is on."""
+    """Every roll on a packing list of this GSTIN's receipts, invoices and roll
+    counts, with the last list it is on. location: where that list put it."""
+    counted = tuple(w["name"] for w in _warehouses(gstin)) or ("",)
     rows = frappe.db.sql(
         """SELECT p.name AS packing_list, p.document_type, p.document_name, r.docstatus AS receipt_docstatus,
                IFNULL(i.roll_no, '') AS roll_record, IFNULL(i.qi_roll_no, '') AS qi_roll_no,
                IFNULL(i.qi_report, '') AS qi_report, i.item_code, IFNULL(i.batch, '') AS batch, i.uom,
-               i.roll_weight, i.total_qty
+               i.roll_weight, i.total_qty,
+               CASE p.document_type WHEN 'Warehouse' THEN p.document_name
+                    WHEN 'Purchase Receipt' THEN IFNULL((
+                        SELECT x.warehouse FROM `tabPurchase Receipt Item` x WHERE x.parent = r.name
+                          AND x.item_code = i.item_code AND x.batch_no = i.batch LIMIT 1), r.set_warehouse) END AS location
         FROM `tabRoll Packing List` p
         JOIN `tabRoll Packing List Item` i ON i.parent = p.name AND i.parenttype = 'Roll Packing List'
         LEFT JOIN `tabSales Invoice` s ON p.document_type = 'Sales Invoice' AND s.name = p.document_name
         LEFT JOIN `tabPurchase Receipt` r ON p.document_type = 'Purchase Receipt' AND r.name = p.document_name
         WHERE p.docstatus = 1
           AND ((p.document_type = 'Sales Invoice' AND p.transaction_type = 'Outward' AND s.company_gstin = %(g)s)
-            OR (p.document_type = 'Purchase Receipt' AND p.transaction_type = 'Inward' AND r.company_gstin = %(g)s))
-        ORDER BY p.creation, p.name, i.idx""", {"g": gstin}, as_dict=True)
+            OR (p.document_type = 'Purchase Receipt' AND p.transaction_type = 'Inward' AND r.company_gstin = %(g)s)
+            OR (p.document_type = 'Warehouse' AND p.transaction_type = 'Inward' AND p.document_name IN %(w)s))
+        ORDER BY p.creation, p.name, i.idx""", {"g": gstin, "w": counted}, as_dict=True)
     return rules.roll_positions([gt._as_roll(r) for r in rows])
 
 
@@ -204,22 +211,30 @@ def _find(value, positions, warehouse, seen=None):
         return roll, False
 
     # Received before receipts had roll lists
+    roll = _from_report(value, no, warehouse, in_stock)
+    if any(r.batch == roll.batch and r.document_type in (PR, "Warehouse") for r in positions.values()):
+        frappe.throw(_("Roll {0} is not on any receipt or roll count of batch {1}").format(no, roll.batch))
+    sold = positions.get(roll.key)
+    if sold:
+        frappe.throw(_("Roll {0} is already on invoice {1}").format(no, sold.document_name))
+    return roll, True
+
+
+def _from_report(value, no, warehouse, in_stock):
+    """A roll on none of our lists, from its QI report or Roll record. Its batch
+    must be in stock in the warehouse."""
+    from pranera_roll.api.pick_order import _repack_related_batches
+
     p = gt._resolve_roll(value)
     if not in_stock(p["batch"]):
         # repacked since its QI report: the one linked batch that is here
         here = list(_stock(_repack_related_batches(p["batch"]), warehouse))
         if len(here) != 1:
-            frappe.throw(_("Roll {0} was never received: {1} has no stock of batch {2}").format(
+            frappe.throw(_("Roll {0} was never received here: {1} has no stock of batch {2}").format(
                 no, warehouse, p["batch"]))
         p["batch"] = here[0]
         p["item_code"] = frappe.db.get_value("Batch", here[0], "item") or p["item_code"]
-    if any(r.batch == p["batch"] and r.document_type == PR for r in positions.values()):
-        frappe.throw(_("Roll {0} is not on any receipt of batch {1}").format(no, p["batch"]))
-    roll = gt._as_roll(gt._from_payload(p))
-    sold = positions.get(roll.key)
-    if sold:
-        frappe.throw(_("Roll {0} is already on invoice {1}").format(no, sold.document_name))
-    return roll, True
+    return gt._as_roll(gt._from_payload(p))
 
 
 # ── Invoice ───────────────────────────────────────────────────────────────
