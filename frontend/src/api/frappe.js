@@ -1,3 +1,4 @@
+import { serverErrorText } from '@/utils/serverError.mjs'
 // src/api/frappe.js — Pranera Roll App
 // Trimmed copy of pranera_knit's API layer: only what My Pick Orders,
 // Pick Order Execution, Create Rolls and Rolls actually use.
@@ -190,38 +191,8 @@ export async function call(method, args = {}) {
   signalServerReachable(res)
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)
-  if (!res.ok || data.exc) throw new Error(extractServerError(data, res.statusText))
+  if (!res.ok || data.exc) throw new Error(serverErrorText(data, res.status))
   return data
-}
-
-// Turn Frappe's error payload into a short human-readable message
-// instead of dumping the entire Python traceback into the UI.
-function extractServerError(data, fallback = 'Request failed') {
-  // 1. _server_messages: JSON array of JSON strings, last one is most relevant
-  try {
-    const msgs = JSON.parse(data._server_messages || '[]')
-    if (msgs.length) {
-      const last = JSON.parse(msgs[msgs.length - 1])
-      const text = String(last.message || last)
-        .replace(/<[^>]+>/g, '')   // strip HTML tags
-        .trim()
-      if (text) return text
-    }
-  } catch { /* fall through */ }
-  // 2. data.exception: "module.path.ErrorClass: message" — keep the message part
-  if (data.exception) {
-    const parts = String(data.exception).split(':')
-    return (parts.length > 1 ? parts.slice(1).join(':') : parts[0]).trim()
-  }
-  // 3. Last line of the traceback, if that's all we have
-  if (data.exc) {
-    try {
-      const tb = JSON.parse(data.exc)
-      const lines = String(tb[0] || '').trim().split('\n')
-      return lines[lines.length - 1].trim()
-    } catch { /* fall through */ }
-  }
-  return fallback
 }
 
 export async function getList(doctype, { filters = [], orFilters = [], fields = ['name'], limit = 200, start = 0, orderBy } = {}) {
@@ -239,7 +210,7 @@ export async function getList(doctype, { filters = [], orFilters = [], fields = 
   signalServerReachable(res)
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)
-  if (!res.ok) throw new Error(data.exc || res.statusText)
+  if (!res.ok) throw new Error(serverErrorText(data, res.status))
   return data.data || []
 }
 
@@ -269,7 +240,7 @@ export async function getAllList(doctype, { filters = [], orFilters = [], fields
     signalServerReachable(res)
     const data = await res.json().catch(() => ({}))
     await throwIfSessionExpired(res, data)
-    if (!res.ok) throw new Error(data.exc || res.statusText)
+    if (!res.ok) throw new Error(serverErrorText(data, res.status))
     const rows = data.data || []
     all.push(...rows)
     if (rows.length < pageSize) break // last page reached
@@ -285,7 +256,7 @@ export async function getDoc(doctype, name) {
   )
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)
-  if (!res.ok) throw new Error(data.exc || res.statusText)
+  if (!res.ok) throw new Error(serverErrorText(data, res.status))
   return data.data
 }
 
@@ -299,7 +270,7 @@ export async function createDoc(doctype, doc) {
   })
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)
-  if (!res.ok) throw new Error(data.exc || res.statusText)
+  if (!res.ok) throw new Error(serverErrorText(data, res.status))
   return data.data
 }
 
@@ -316,7 +287,7 @@ export async function updateDoc(doctype, name, doc) {
   )
   const data = await res.json().catch(() => ({}))
   await throwIfSessionExpired(res, data)
-  if (!res.ok) throw new Error(data.exc || res.statusText)
+  if (!res.ok) throw new Error(serverErrorText(data, res.status))
   return data.data
 }
 

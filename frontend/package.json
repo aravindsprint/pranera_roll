@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-sticker-print.mjs && vite build",
+    "build": "node scripts/check-sticker-print.mjs && node scripts/check-server-error.mjs && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
