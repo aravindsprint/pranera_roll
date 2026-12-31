@@ -269,9 +269,13 @@ def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping
     billing = addresses.get(customer_address)
     if not billing or (shipping_address and shipping_address not in addresses):
         frappe.throw(_("Pick a billing and shipping address of {0}").format(customer))
-    place = billing.gst_state_number or (billing.gstin or "")[:2]
-    if not place and billing.gst_category != "Overseas":
-        frappe.throw(_("Address {0} has no GST state. Set it in ERPNext first.").format(billing.name))
+    shipping = addresses.get(shipping_address) or billing
+    by_shipping = frappe.db.get_single_value(
+        "Accounts Settings", "determine_address_tax_category_from") == "Shipping Address"
+    place = rules.supply_state(billing, shipping, by_shipping)
+    if not place:
+        frappe.throw(_("Address {0} has no GST state. Set it in ERPNext first.").format(
+            (shipping if by_shipping else billing).name))
 
     _lock_batches({r.batch for r in asked})
     positions = _positions(gstin)

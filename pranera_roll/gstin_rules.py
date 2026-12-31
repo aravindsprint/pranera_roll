@@ -185,10 +185,21 @@ def customer_series_prefix(from_gstin):
     return CUSTOMER_SERIES.get((from_gstin or "")[:2])
 
 
+def supply_state(billing, shipping, by_shipping):
+    """GST state code of the place of supply, "" if the addresses don't tell.
+    Same rule as India Compliance (get_place_of_supply), which refuses an invoice
+    whose taxes don't match it. by_shipping: Accounts Settings decides tax by
+    the shipping address."""
+    if billing.get("gst_category") == "Overseas":
+        return shipping.get("gst_state_number") or "96"
+    gstin = (by_shipping and shipping.get("gstin")) or billing.get("gstin")
+    return gstin[:2] if gstin else ((shipping if by_shipping else billing).get("gst_state_number") or "")
+
+
 def tax_kind(from_gstin, place_state, gst_category=""):
-    """"IN" (CGST + SGST) or "OUT" (IGST). place_state: GST state code of the
-    billing address. SEZ and overseas are always inter-state."""
-    if gst_category in ("SEZ", "Overseas"):
+    """"IN" (CGST + SGST) or "OUT" (IGST). place_state: see supply_state.
+    SEZ is always inter-state."""
+    if gst_category == "SEZ":
         return "OUT"
     return "IN" if (from_gstin or "")[:2] == str(place_state or "").strip().zfill(2) else "OUT"
 

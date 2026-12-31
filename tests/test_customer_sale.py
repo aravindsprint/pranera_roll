@@ -164,7 +164,11 @@ def sale(app):
     app.rows, app.lists, app.events = [row(app, "501"), row(app, "502")], [], []
     addr = {"in": D(name="in", gst_state_number="27", gstin="27X", gst_category="Registered Regular"),
             "out": D(name="out", gst_state_number="33", gstin="33X", gst_category="Registered Regular"),
-            "sez": D(name="sez", gst_state_number="27", gstin="27X", gst_category="SEZ")}
+            "sez": D(name="sez", gst_state_number="27", gstin="27X", gst_category="SEZ"),
+            "in no gstin": D(name="in no gstin", gst_state_number="27", gst_category="Unregistered"),
+            "out no gstin": D(name="out no gstin", gst_state_number="33", gst_category="Unregistered"),
+            "no state": D(name="no state", gst_category="Unregistered"),
+            "abroad": D(name="abroad", gst_category="Overseas")}
 
     def new_doc(dt):
         app.doc = Doc(meta=D(has_field=lambda x: True, get_field=lambda x: D(reqd=1)))
@@ -183,7 +187,9 @@ def sale(app):
     f.get_cached_doc = lambda dt, n: D(sales_team=[] if n == "NO TEAM" else [
         D(sales_person="Rahul", allocated_percentage=60, commission_rate="1"),
         D(sales_person="Asha", allocated_percentage=40)])
-    f.db = D(commit=lambda: app.events.append("commit"), sql=lambda *a, **k: app.events.append("lock"))
+    f.db = D(commit=lambda: app.events.append("commit"), sql=lambda *a, **k: app.events.append("lock"),
+             get_single_value=lambda dt, fld: app.tax_by)
+    app.tax_by = "Shipping Address"
     cs._check_place = lambda g, w: "PSS"
     cs._addresses = lambda c: list(addr.values())
     cs._last_sale = lambda g, c=None: D(company_address="Solapur", selling_price_list="Fabric Sholapur Price List")
@@ -219,6 +225,31 @@ def test_tax_by_state(sale):
     assert sale.doc.taxes_and_charges == "OUT STATE MH - PSS"
     sale.make(address="sez")
     assert sale.doc.taxes_and_charges == "OUT STATE MH - PSS"
+
+
+@pytest.mark.parametrize("bill, ship, by_shipping, by_billing", [
+    ("in", "out", "OUT", "IN"),                    # the shipping address has its own GSTIN
+    ("out", "in", "IN", "OUT"),
+    ("in", "out no gstin", "IN", "IN"),            # only the billing address has one
+    ("out", "in no gstin", "OUT", "OUT"),
+    ("in no gstin", "out no gstin", "OUT", "IN"),  # neither has
+    ("out no gstin", "in no gstin", "IN", "OUT"),
+    ("sez", "in", "OUT", "OUT"),
+    ("abroad", None, "OUT", "OUT"),
+    ("abroad", "in no gstin", "IN", "IN"),         # delivered inside our state
+])
+def test_tax_when_shipped_elsewhere(sale, bill, ship, by_shipping, by_billing):
+    for setting, kind in (("Shipping Address", by_shipping), ("Billing Address", by_billing)):
+        sale.tax_by = setting
+        sale.make(address=bill, shipping_address=ship)
+        assert sale.doc.taxes_and_charges == f"{kind} STATE MH - PSS", setting
+
+
+def test_address_without_a_state(sale):
+    with pytest.raises(Stop, match="Address no state has no GST state"):
+        sale.make(address="in no gstin", shipping_address="no state")
+    sale.make(address="in", shipping_address="no state")   # the billing GSTIN decides
+    assert sale.doc.taxes_and_charges == "IN STATE MH - PSS"
 
 
 def test_refused(sale):
