@@ -39,6 +39,9 @@
           <button v-if="can('gstin_send')" class="ah-link" :class="{ 'ah-link--active': active === 'gstin-sell' }" @click="go('/roll-app/gstin-sell')">
             <span class="ah-link__icon">🧾</span><span>Sell to Own GSTIN</span>
           </button>
+          <button v-if="can('customer_sell')" class="ah-link" :class="{ 'ah-link--active': active === 'customer-orders' }" @click="go('/roll-app/customer-orders')">
+            <span class="ah-link__icon">📋</span><span>Customer Orders</span>
+          </button>
           <button v-if="can('customer_sell')" class="ah-link" :class="{ 'ah-link--active': active === 'customer-sell' }" @click="go('/roll-app/customer-sell')">
             <span class="ah-link__icon">🛍️</span><span>Sell to Customer</span>
           </button>

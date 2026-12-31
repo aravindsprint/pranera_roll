@@ -577,6 +577,20 @@ export const getCustomerSaleRolls = (gstin, warehouse) => cs('get_rolls', { gsti
 export const resolveCustomerSaleRoll = (value, gstin, warehouse) => cs('resolve_roll', { value, gstin, warehouse })
 export const createCustomerInvoice = (payload) => cs('create_invoice', payload)
 
+export const getOpenOrders = (customer, gstin) => cs('get_open_orders', { customer, gstin }).then(r => r || [])
+
+// ── Customer Orders: pranera_roll/api/customer_order.py ──────────────────────
+const co = (method, args) => call(`pranera_roll.api.customer_order.${method}`, args).then(r => r.message)
+export const getOrderOptions = () => co('get_options')
+export const listCustomerOrders = (gstin) => co('list_orders', { gstin }).then(r => r || [])
+export const setOrderSeries = (gstin, series, add) => co('set_series', { gstin, series, add: add ? 1 : 0 })
+export const getOrderCustomer = (customer, gstin) => co('get_customer', { customer, gstin })
+export const searchDeals = (customer, txt) => co('search_deals', { customer, txt }).then(r => r || [])
+export const searchOrderItems = (gstin, warehouse, txt) => co('search_items', { gstin, warehouse, txt }).then(r => r || [])
+export const getLastRate = (itemCode, customer, gstin) => co('get_last_rate', { item_code: itemCode, customer, gstin })
+export const createCustomerOrder = (payload) => co('create_order', payload)
+export const submitCustomerOrder = (name) => co('submit_order', { name })
+
 // ── Roll Stock / Roll Count: pranera_roll/api/roll_stock.py ──────────────────
 const rs = (method, args) => call(`pranera_roll.api.roll_stock.${method}`, args).then(r => r.message)
 export const getRollStock = (gstin) => rs('get_stock', { gstin: gstin || undefined })

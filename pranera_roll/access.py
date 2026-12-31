@@ -6,7 +6,7 @@ Who may use which part of the Roll App.
     Roll App User             pick orders, rolls, QI rolls, stock, verify, outward request
     GSTIN Transfer Sender     Sell to Own GSTIN, packing lists of those invoices
     GSTIN Transfer Receiver   receiving those invoices (Purchase Receipt), roll count
-    Roll App Customer Sales   Sell to Customer (invoice + packing lists)
+    Roll App Customer Sales   Sell to Customer (invoice + packing lists), Customer Orders
     System Manager            everything
     any but Roll App User     the state's roll-wise stock (read only)
 
