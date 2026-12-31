@@ -121,6 +121,14 @@ def get_customer(customer, gstin):
     }
 
 
+@frappe.whitelist()
+def get_open_orders(customer, gstin):
+    """Orders the rolls can be sold against. None is fine: a walk-in sale."""
+    _check()
+    from pranera_roll.api.customer_order import open_orders
+    return open_orders(gstin, customer)
+
+
 def _needs_sales_team():
     field = frappe.get_meta(SI).get_field("sales_team")
     return bool(field and field.reqd)
@@ -239,28 +247,9 @@ def _from_report(value, no, warehouse, in_stock):
 
 # ── Invoice ───────────────────────────────────────────────────────────────
 
-def _lock_batches(batches):
-    """Two people selling the same rolls: the second waits here and then sees
-    the first one's packing lists. The commit (nothing is written yet) ends this
-    request's read snapshot, which would otherwise hide them."""
-    frappe.db.commit()  # nosemgrep
-    for b in sorted(batches):
-        frappe.db.sql("SELECT name FROM `tabBatch` WHERE name = %s FOR UPDATE", b)
-
-
-@frappe.whitelist(methods=["POST"])
-def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping_address=None, sales_type=None,
-                   purchase_by=None, purchaser_mobile_no=None, rates=None):
-    """Draft Sales Invoice, one row per batch, plus its packing lists.
-    rates (optional): {"item|batch": rate}; otherwise the price list decides."""
-    _check()
-    frappe.has_permission(SI, "create", throw=True)
-    company = _check_place(gstin, warehouse)
-    asked = gt._parse_rolls(rolls)
-    if not asked:
-        frappe.throw(_("Scan or tap the rolls first"))
-    rates = frappe.parse_json(rates) if isinstance(rates, str) else (rates or {})
-
+def sale_party(gstin, company, customer, customer_address, shipping_address=None):
+    """The checked customer, and the address and GST fields of a Sales Invoice or
+    Sales Order to them: {"customer": doc, "fields": {...}}"""
     party = frappe.get_doc("Customer", customer)
     party.check_permission("read")
     if party.disabled:
@@ -276,8 +265,45 @@ def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping
     if not place:
         frappe.throw(_("Address {0} has no GST state. Set it in ERPNext first.").format(
             (shipping if by_shipping else billing).name))
+    kind = rules.tax_kind(gstin, place, billing.gst_category)
+    last = _last_sale(gstin, customer) or _last_sale(gstin)
+    return {"customer": party, "fields": {
+        "company_address": last.get("company_address") or gt._company_address(gstin, company),
+        "customer_address": billing.name, "shipping_address_name": shipping.name,
+        "taxes_and_charges": gt._tax_template("Sales Taxes and Charges Template", gstin, company, kind),
+    }}
 
+
+def _lock_batches(batches):
+    """Two people selling the same rolls: the second waits here and then sees
+    the first one's packing lists. The commit (nothing is written yet) ends this
+    request's read snapshot, which would otherwise hide them."""
+    frappe.db.commit()  # nosemgrep
+    for b in sorted(batches):
+        frappe.db.sql("SELECT name FROM `tabBatch` WHERE name = %s FOR UPDATE", b)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping_address=None, sales_type=None,
+                   purchase_by=None, purchaser_mobile_no=None, rates=None, sales_order=None):
+    """Draft Sales Invoice, one row per batch, plus its packing lists.
+    rates (optional): {"item|batch": rate}; otherwise the order's rate, or without
+    an order the price list decides.
+    sales_order (optional): the order these rolls are for. Not needed for walk-in customers."""
+    _check()
+    frappe.has_permission(SI, "create", throw=True)
+    company = _check_place(gstin, warehouse)
+    asked = gt._parse_rolls(rolls)
+    if not asked:
+        frappe.throw(_("Scan or tap the rolls first"))
+    rates = frappe.parse_json(rates) if isinstance(rates, str) else (rates or {})
+
+    party = sale_party(gstin, company, customer, customer_address, shipping_address)
     _lock_batches({r.batch for r in asked})
+    order, order_lines = None, []
+    if sales_order:
+        from pranera_roll.api.customer_order import order_to_sell
+        order, order_lines = order_to_sell(sales_order, gstin, customer)
     positions = _positions(gstin)
     found, seen = {}, {}
     for r in asked:
@@ -285,28 +311,40 @@ def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping
         found[roll.key] = roll
     rolls = list(found.values())
     lines = gt._batch_lines(rolls, warehouse)
-    wanted = {}
     for line in lines:
         key = f'{line["item_code"]}|{line["batch_no"]}'
         rate = flt(rates.get(key))
         if rate < 0:
             frappe.throw(_("The rate of {0} can't be negative").format(line["item_code"]))
         if rate:
-            line["rate"] = wanted[(line["item_code"], line["batch_no"])] = rate
+            line["rate"] = rate
+    if order:
+        missing = rules.allot_to_order(lines, order_lines)
+        if missing:
+            frappe.throw(_("Not on order {0}: {1}. Sell it on an invoice of its own.").format(
+                sales_order, ", ".join(sorted(set(missing)))))
+        for line in lines:
+            line["sales_order"] = sales_order
+    wanted = {(line["item_code"], line["batch_no"]): line["rate"] for line in lines if line.get("rate")}
 
     last = _last_sale(gstin, customer) or _last_sale(gstin)
-    kind = rules.tax_kind(gstin, place, billing.gst_category)
     doc = frappe.new_doc(SI)
     doc.update({
         "naming_series": gt._series(SI, rules.customer_series_prefix(gstin),
                                     _("{0} customers").format(rules.state_name(gstin))),
         "company": company, "customer": customer, "posting_date": nowdate(), "update_stock": 1,
-        "company_address": last.get("company_address") or gt._company_address(gstin, company),
-        "customer_address": billing.name, "shipping_address_name": shipping_address or billing.name,
-        "taxes_and_charges": gt._tax_template("Sales Taxes and Charges Template", gstin, company, kind),
-        "ignore_pricing_rule": 1,
+        "ignore_pricing_rule": 1, **party["fields"],
     })
-    price_list = party.get("default_price_list") or last.get("selling_price_list")
+    price_list = party["customer"].get("default_price_list") or last.get("selling_price_list")
+    if order:
+        # what ERPNext's own "Create > Sales Invoice" takes over from the order
+        price_list = order.get("selling_price_list") or price_list
+        for f in ("payment_terms_template", "project", "sales_partner", "commission_rate"):
+            if order.get(f):
+                doc.set(f, order.get(f))
+        for r in order.get("sales_team") or []:
+            doc.append("sales_team", {"sales_person": r.sales_person, "allocated_percentage": r.allocated_percentage,
+                                      "commission_rate": r.commission_rate})
     if price_list:
         doc.selling_price_list = price_list
     for f, v in {"sales_type": sales_type, "purchase_by": purchase_by, "purchaser_mobile_no": purchaser_mobile_no,

@@ -76,12 +76,28 @@ Draft invoice from Maharashtra to a customer, one row and one Roll Packing List 
 * A roll can be sold when the last packing list it is on belongs to a **submitted** receipt of that GSTIN.
 * Batches received before receipts had roll lists: their rolls are taken from the QI report / Roll record and marked
   "no receipt list". Earlier sales of them were not recorded by roll, so only the batch's stock limits these.
-* `IN STATE MH` or `OUT STATE MH` tax template by the GST state of the billing address (SEZ / overseas: out of state).
+* `IN STATE MH` or `OUT STATE MH` tax template by the place of supply (`gstin_rules.supply_state`).
+* Optional sales order: the rows are linked to its lines, and rate, sales team and payment terms come from it. Only
+  items on the order can be on that invoice. Without one it is a walk-in sale.
   Series `MHGB` (`gstin_rules.CUSTOMER_SERIES`; add a state there to sell from it).
 * Cancelling the invoice cancels its lists; amending it links the same rolls again. Changing quantities or batches on
   the draft in ERPNext does **not** change its lists.
 * A credit note does not put rolls back in hand.
 * Deploying needs `migrate` (it creates the role).
+
+## Customer Orders
+
+Sales Orders of a state's customers (`api/customer_order.py`): draft, submit (through the Sales Order workflow, so its
+roles apply), then "Sell rolls". Changing, closing and cancelling an order stay in ERPNext.
+
+* **Number series**: a System Manager picks it on the page, or adds a new one to ERPNext's list. Kept as site default
+  `pranera_roll_order_series_<state code>`. In April the app moves on to the new year's series (`PTSOL/27/.#`), which
+  must be on ERPNext's list by then.
+* The Sales Order form's browser rules are repeated on the server: CRM Deal, rates above 0, transporter with packing,
+  series tied to another state (`gstin_rules.ORDER_SERIES_STATE`). Change them here when the form's script changes.
+* Pending = ordered - delivered - on draft invoices. Selling more than pending is only warned about; ERPNext's own
+  over-delivery limit applies on submit.
+* Only orders of the selling GSTIN are offered: Tamil Nadu orders can't be sold from Maharashtra.
 
 ## Maharashtra Roll Stock and Roll Count
 
@@ -104,7 +120,7 @@ Draft invoice from Maharashtra to a customer, one row and one Roll Packing List 
 | Roll App User | All floor pages (pick orders, rolls, QI rolls, stock, verify, outward request) |
 | GSTIN Transfer Sender | GSTIN Transfer, Sell to Own GSTIN, packing lists |
 | GSTIN Transfer Receiver | GSTIN Transfer: receive only; Roll Count |
-| Roll App Customer Sales | Sell to Customer |
+| Roll App Customer Sales | Sell to Customer, Customer Orders |
 | System Manager | Everything |
 
 * Rules: `pranera_roll/access.py`; menu and routes: `frontend/src/utils/access.js`, `meta.needs` in the router.

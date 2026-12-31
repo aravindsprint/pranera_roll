@@ -37,6 +37,8 @@ const routes = [
   { path: '/roll-app/gstin-transfer', component: () => import('@/pages/gstin-transfer/GstinTransferPage.vue'), meta: { needs: GSTIN } },
   { path: '/roll-app/gstin-sell',     component: () => import('@/pages/gstin-transfer/GstinSellPage.vue'), meta: { needs: 'gstin_send' } },
   { path: '/roll-app/customer-sell',  component: () => import('@/pages/gstin-transfer/CustomerSellPage.vue'), meta: { needs: 'customer_sell' } },
+  { path: '/roll-app/customer-orders',    component: () => import('@/pages/customer-orders/CustomerOrdersPage.vue'), meta: { needs: 'customer_sell' } },
+  { path: '/roll-app/customer-order-new', component: () => import('@/pages/customer-orders/CustomerOrderNewPage.vue'), meta: { needs: 'customer_sell' } },
   { path: '/roll-app/roll-stock',     component: () => import('@/pages/roll-stock/RollStockPage.vue'), meta: { needs: [...GSTIN, 'customer_sell'] } },
   { path: '/roll-app/roll-count',     component: () => import('@/pages/roll-stock/RollCountPage.vue'), meta: { needs: 'gstin_receive' } },
 

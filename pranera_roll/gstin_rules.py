@@ -204,6 +204,62 @@ def tax_kind(from_gstin, place_state, gst_category=""):
     return "IN" if (from_gstin or "")[:2] == str(place_state or "").strip().zfill(2) else "OUT"
 
 
+# ── Sales Orders of customers ─────────────────────────────────────────────
+
+# The Sales Order form (its client script) ties these series to a company address
+ORDER_SERIES_STATE = {**dict.fromkeys(
+    ("PILAYA", "PDJO", "SOHO", "SOJV", "PTSI", "PHSO", "PISE", "PTMTO", "PFMTO", "UNISO"), "33"), "SURATSO": "24"}
+
+
+def order_series_state(series):
+    """State code a Sales Order series is tied to, "" when it is free."""
+    m = re.match(r"[A-Z]+", series or "")
+    return ORDER_SERIES_STATE.get(m.group(), "") if m else ""
+
+
+def _fy(year, month):
+    return f"{(year if month >= 4 else year - 1) % 100:02d}"
+
+
+def series_of_year(series, options, year, month):
+    """The saved series, moved on to the financial year of the date:
+    PTSOL/26/.# -> PTSOL/27/.# from April 2027. None when it isn't on the list."""
+    now = re.sub(r"\d\d(?=/\.)", _fy(year, month), series or "")
+    return now if now and now in options else None
+
+
+def new_series_problem(series, year, month):
+    """Why a series typed on the page can't be added, "" if it can."""
+    fy = _fy(year, month)
+    if not re.fullmatch(rf"[A-Z][A-Z0-9/-]*{fy}/\.#+", series or ""):
+        return f"Write the series like SOMH/{fy}/.#: capital letters, the year {fy}, then /.#"
+    return ""
+
+
+def order_pending(ordered, delivered, in_draft):
+    return max(round(flt(ordered) - flt(delivered) - flt(in_draft), 3), 0.0)
+
+
+def allot_to_order(lines, order_lines):
+    """Links invoice rows to the lines of an order (sets so_detail and, when the
+    row has none, its rate). A row goes to a line of its item with enough left,
+    else one with something left, else the last. Rolls never weigh exactly what was
+    ordered, so going over isn't stopped here. Returns the items not on the order."""
+    left = {o["name"]: flt(o["pending"]) for o in order_lines}
+    missing = []
+    for line in lines:
+        mine = [o for o in order_lines if o["item_code"] == line["item_code"]]
+        if not mine:
+            missing.append(line["item_code"])
+            continue
+        o = (next((x for x in mine if left[x["name"]] >= line["qty"] - QTY_EPSILON), None)
+             or next((x for x in mine if left[x["name"]] > QTY_EPSILON), None) or mine[-1])
+        line["so_detail"] = o["name"]
+        line.setdefault("rate", flt(o["rate"]))
+        left[o["name"]] -= line["qty"]
+    return missing
+
+
 def roll_positions(rows):
     """{roll key: last row} from one GSTIN's packing-list rows, oldest first.
     The last list a roll is on says where it stands."""
