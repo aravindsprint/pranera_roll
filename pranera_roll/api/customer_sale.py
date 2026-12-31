@@ -314,8 +314,7 @@ def create_invoice(gstin, warehouse, customer, customer_address, rolls, shipping
         doc.append("items", line)
     doc.set("taxes", gt._template_rows("Sales Taxes and Charges Template", doc.taxes_and_charges))
     doc.run_method("set_missing_values")
-    if _needs_sales_team() and not doc.get("sales_team"):
-        frappe.throw(_("Customer {0} has no sales person. Add one to its Sales Team in ERPNext first.").format(customer))
+    gt._fill_sales_team(doc)
     doc.insert()
     for d in doc.items:
         rate = wanted.get((d.item_code, d.batch_no))
