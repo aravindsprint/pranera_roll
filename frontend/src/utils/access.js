@@ -4,9 +4,9 @@ import { reactive } from 'vue'
 import { call, isSessionExpiredError } from '@/api/frappe'
 
 const KEY = 'ROLL_ACCESS'
-const FEATURES = ['floor', 'gstin_send', 'gstin_receive']
+const FEATURES = ['floor', 'gstin_send', 'gstin_receive', 'customer_sell']
 
-export const access = reactive({ floor: false, gstin_send: false, gstin_receive: false, error: '' })
+export const access = reactive({ floor: false, gstin_send: false, gstin_receive: false, customer_sell: false, error: '' })
 let loading = null
 
 const currentUser = () => window.__FRAPPE_SESSION__?.user || ''
@@ -55,4 +55,5 @@ export function clearAccess() {
 // needs: one feature, or a list of which any one is enough
 export const can = needs => !needs || [].concat(needs).some(f => access[f])
 export const homePath = () => access.floor ? '/roll-app/my-pick-orders'
-  : can(['gstin_send', 'gstin_receive']) ? '/roll-app/gstin-transfer' : '/roll-app/no-access'
+  : can(['gstin_send', 'gstin_receive']) ? '/roll-app/gstin-transfer'
+  : access.customer_sell ? '/roll-app/customer-sell' : '/roll-app/no-access'

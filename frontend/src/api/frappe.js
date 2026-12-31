@@ -596,3 +596,12 @@ export const getPickTransfer = (stockEntry, fromGstin) =>
 export const resolveSaleRoll = (value, { batches, fromGstin, invoice } = {}) =>
   gt('resolve_roll', { value, batches: batches || undefined, from_gstin: fromGstin, invoice })
 export const createGstinSalesInvoice = (payload) => gt('create_sales_invoice', payload)
+
+// ── Sell to Customer: pranera_roll/api/customer_sale.py ──────────────────────
+const cs = (method, args) => call(`pranera_roll.api.customer_sale.${method}`, args).then(r => r.message)
+export const getCustomerSaleOptions = () => cs('get_options')
+export const searchSaleCustomers = (txt) => cs('search_customers', { txt }).then(r => r || [])
+export const getSaleCustomer = (customer, gstin) => cs('get_customer', { customer, gstin })
+export const getCustomerSaleRolls = (gstin, warehouse) => cs('get_rolls', { gstin, warehouse })
+export const resolveCustomerSaleRoll = (value, gstin, warehouse) => cs('resolve_roll', { value, gstin, warehouse })
+export const createCustomerInvoice = (payload) => cs('create_invoice', payload)

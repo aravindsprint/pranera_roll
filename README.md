@@ -69,6 +69,20 @@ Still depends on the shared site Server Scripts: `knit_get_csrf`,
   `OUT STATE <state> - PSS`; series are `PTMH` (sale) and `IRECTM` (receipt). Each April add the new year's series.
 * Deploying needs `bench --site erp.pranera.in migrate` (patch v1_5 adds the two packing-list fields).
 
+## Sell to Customer
+
+Draft invoice from Maharashtra to a customer, one row and one Roll Packing List per batch (`api/customer_sale.py`).
+
+* A roll can be sold when the last packing list it is on belongs to a **submitted** receipt of that GSTIN.
+* Batches received before receipts had roll lists: their rolls are taken from the QI report / Roll record and marked
+  "no receipt list". Earlier sales of them were not recorded by roll, so only the batch's stock limits these.
+* `IN STATE MH` or `OUT STATE MH` tax template by the GST state of the billing address (SEZ / overseas: out of state).
+  Series `MHGB` (`gstin_rules.CUSTOMER_SERIES`; add a state there to sell from it).
+* Cancelling the invoice cancels its lists; amending it links the same rolls again. Changing quantities or batches on
+  the draft in ERPNext does **not** change its lists.
+* A credit note does not put rolls back in hand.
+* Deploying needs `migrate` (it creates the role).
+
 ## Roles
 
 | Role | Opens |
@@ -76,6 +90,7 @@ Still depends on the shared site Server Scripts: `knit_get_csrf`,
 | Roll App User | All floor pages (pick orders, rolls, QI rolls, stock, verify, outward request) |
 | GSTIN Transfer Sender | GSTIN Transfer, Sell to Own GSTIN, packing lists |
 | GSTIN Transfer Receiver | GSTIN Transfer: receive only |
+| Roll App Customer Sales | Sell to Customer |
 | System Manager | Everything |
 
 * Rules: `pranera_roll/access.py`; menu and routes: `frontend/src/utils/access.js`, `meta.needs` in the router.

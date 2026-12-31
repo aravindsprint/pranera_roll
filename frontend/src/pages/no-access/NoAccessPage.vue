@@ -15,7 +15,7 @@
         </template>
         <template v-else>
           <h2>You don't have a Roll App role yet</h2>
-          <p>Ask your system administrator to add one of these roles to <b>{{ user }}</b> in ERPNext: Roll App User, GSTIN Transfer Sender or GSTIN Transfer Receiver.</p>
+          <p>Ask your system administrator to add one of these roles to <b>{{ user }}</b> in ERPNext: Roll App User, GSTIN Transfer Sender, GSTIN Transfer Receiver or Roll App Customer Sales.</p>
           <button class="btn btn-primary btn-full" :disabled="busy" @click="retry">{{ busy ? 'Checking…' : 'Check again' }}</button>
         </template>
       </div>
